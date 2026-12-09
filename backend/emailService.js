@@ -31,12 +31,16 @@ function getSmtpConfig() {
   const host = String(process.env.SMTP_HOST || '').trim()
   const port = Number(process.env.SMTP_PORT) || 587
   const fromName = String(process.env.SMTP_FROM_NAME || 'TripMate').trim()
-  return { user, pass, host, port, fromName }
+  const brevoApiKey = String(process.env.BREVO_API_KEY || '').trim()
+  const senderEmail = String(
+    process.env.BREVO_SENDER_EMAIL || user || 'tripmate.official.id@gmail.com',
+  ).trim()
+  return { user, pass, host, port, fromName, brevoApiKey, senderEmail }
 }
 
 function isEmailConfigured() {
-  const { user, pass } = getSmtpConfig()
-  return Boolean(user && pass)
+  const { user, pass, brevoApiKey, senderEmail } = getSmtpConfig()
+  return Boolean((brevoApiKey && senderEmail) || (user && pass))
 }
 
 function getTransporter() {
@@ -57,10 +61,16 @@ function getTransporter() {
         port,
         secure: port === 465,
         auth: { user, pass },
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
       })
     : nodemailer.createTransport({
         service: 'gmail',
         auth: { user, pass },
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
       })
 
   return cachedTransporter
@@ -125,8 +135,46 @@ function wrapEmailLayout({ badge, title, bodyHtml }) {
 </html>`
 }
 
+async function sendViaBrevo({ to, subject, text, html, fromName, senderEmail, brevoApiKey }) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 15000)
+
+  try {
+    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/json',
+        'api-key': brevoApiKey,
+      },
+      body: JSON.stringify({
+        sender: { name: fromName, email: senderEmail },
+        to: [{ email: String(to).trim() }],
+        subject,
+        htmlContent: html,
+        textContent: text,
+      }),
+      signal: controller.signal,
+    })
+
+    const result = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      throw new Error(result.message || `Brevo API error (${response.status})`)
+    }
+    return result
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function sendMail({ to, subject, text, html }) {
-  const { user, fromName } = getSmtpConfig()
+  const { user, fromName, brevoApiKey, senderEmail } = getSmtpConfig()
+
+  // Di produksi (mis. Railway yang memblokir port SMTP 465/587), gunakan Brevo HTTPS API
+  if (brevoApiKey) {
+    return sendViaBrevo({ to, subject, text, html, fromName, senderEmail, brevoApiKey })
+  }
+
   const transporter = getTransporter()
   return transporter.sendMail({
     from: `"${fromName}" <${user}>`,
