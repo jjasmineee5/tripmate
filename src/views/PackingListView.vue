@@ -746,6 +746,87 @@ function clearItems() {
   successMessage.value = 'Semua barang berhasil dihapus.'
   errorMessage.value = ''
 }
+
+function escapePdfHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+// Tombol "Simpan PDF": membuka dokumen cetak rapi daftar perlengkapan + status checklist
+function exportPackingListPdf() {
+  if (!items.value.length) {
+    errorMessage.value = 'Belum ada barang untuk dicetak atau disimpan ke PDF.'
+    return
+  }
+
+  const destLabel = destination.value.trim() || activeTripTitle.value || 'Daftar Perlengkapan TripMate'
+  const rowsHtml = items.value
+    .map(
+      (item, index) => `
+        <tr class="${item.packed ? 'packed' : ''}">
+          <td style="width:36px;text-align:center;">${index + 1}</td>
+          <td style="width:46px;text-align:center;font-size:16px;">${item.packed ? '☑' : '☐'}</td>
+          <td>${escapePdfHtml(item.name)}</td>
+          <td style="width:110px;text-align:center;">${item.packed ? 'Sudah Dikemas' : 'Belum'}</td>
+        </tr>
+      `,
+    )
+    .join('')
+
+  const printWin = window.open('', '_blank', 'width=850,height=700')
+  if (!printWin) {
+    errorMessage.value = 'Pop-up diblokir browser. Izinkan pop-up untuk menyimpan PDF.'
+    return
+  }
+
+  printWin.document.write(`<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Daftar Perlengkapan - ${escapePdfHtml(destLabel)} | TripMate</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', Arial, sans-serif; color: #1e293b; margin: 0; padding: 28px; background: #fff; }
+    .header { border-bottom: 2px solid #347bd0; padding-bottom: 14px; margin-bottom: 18px; }
+    .brand { font-size: 12px; font-weight: 700; letter-spacing: 1.5px; color: #347bd0; text-transform: uppercase; }
+    h1 { margin: 6px 0 4px; font-size: 24px; color: #263951; }
+    .meta { font-size: 13px; color: #475569; margin: 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13.5px; }
+    th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
+    th { background: #eef5ff; color: #263951; font-weight: 700; }
+    tr.packed td { background: #f0fdf4; color: #475569; }
+    .footer { margin-top: 20px; font-size: 11px; color: #64748b; text-align: center; }
+    @media print { body { padding: 12px; } }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">TripMate · Daftar Perlengkapan</div>
+    <h1>${escapePdfHtml(destLabel)}</h1>
+    <p class="meta">Durasi: ${escapePdfHtml(duration.value)} hari &nbsp;|&nbsp; Jenis: ${escapePdfHtml(tripType.value)} &nbsp;|&nbsp; Progres: ${packedCount.value}/${items.value.length} (${progress.value}%)</p>
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="text-align:center;">No</th>
+        <th style="text-align:center;">Cek</th>
+        <th>Nama Barang</th>
+        <th style="text-align:center;">Status</th>
+      </tr>
+    </thead>
+    <tbody>${rowsHtml}</tbody>
+  </table>
+  <div class="footer">Dicetak dari TripMate — Plan your trip. Enjoy your journey.</div>
+</body>
+</html>`)
+  printWin.document.close()
+  printWin.focus()
+  setTimeout(() => printWin.print(), 250)
+}
 </script>
 
 <template>
@@ -1004,6 +1085,15 @@ function clearItems() {
         </ul>
 
         <div class="mt-5 flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-4">
+          <button
+            v-if="items.length > 0"
+            type="button"
+            class="rounded-xl border border-[#347bd0] bg-white px-4 py-2.5 text-sm font-semibold text-[#347bd0] transition hover:bg-blue-50"
+            @click="exportPackingListPdf"
+          >
+            🖨 Simpan PDF
+          </button>
+
           <button
             v-if="items.length > 0"
             type="button"

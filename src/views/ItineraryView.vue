@@ -892,6 +892,119 @@ function goToFlights() {
   router.push('/flights')
 }
 
+function escapePdfHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+// Tombol "Cetak / Simpan PDF": membuka tampilan dokumen cetak rapi seluruh hari itinerary
+function exportItineraryPdf() {
+  if (!itineraryDays.value.length) {
+    errorMessage.value = 'Buat rencana perjalanan terlebih dahulu sebelum menyimpan PDF.'
+    return
+  }
+
+  const destLabel = destination.value.trim() || 'Perjalanan TripMate'
+  const dateRange =
+    startDate.value && endDate.value
+      ? `${formatDate(startDate.value)} – ${formatDate(endDate.value)}`
+      : startDate.value
+        ? formatDate(startDate.value)
+        : '-'
+
+  const daysHtml = itineraryDays.value
+    .map((day, idx) => {
+      const dayDate = getDayDate(idx)
+      const activitiesHtml = (day.activities || [])
+        .map((act) => {
+          const cost =
+            act.estimatedCost !== '' && act.estimatedCost !== null && act.estimatedCost !== undefined
+              ? typeof act.estimatedCost === 'number'
+                ? `Rp${act.estimatedCost.toLocaleString('id-ID')}`
+                : String(act.estimatedCost)
+              : ''
+          return `
+            <div class="activity ${act.completed ? 'done' : ''}">
+              <div class="act-top">
+                <span class="act-time">${escapePdfHtml(act.time || 'Fleksibel')}</span>
+                <span class="act-name">${act.completed ? '☑ ' : '☐ '}${escapePdfHtml(act.name)}</span>
+                ${cost ? `<span class="act-cost">${escapePdfHtml(cost)}</span>` : ''}
+              </div>
+              ${act.location ? `<div class="act-loc">📍 ${escapePdfHtml(act.location)}</div>` : ''}
+              ${act.description ? `<div class="act-desc">${escapePdfHtml(act.description)}</div>` : ''}
+            </div>
+          `
+        })
+        .join('')
+
+      return `
+        <section class="day-card">
+          <div class="day-header">
+            <h2>Hari ${idx + 1}: ${escapePdfHtml(day.title || `Rencana Hari ${idx + 1}`)}</h2>
+            ${dayDate ? `<span class="day-date">${escapePdfHtml(dayDate)}</span>` : ''}
+          </div>
+          ${day.description ? `<p class="day-desc">${escapePdfHtml(day.description)}</p>` : ''}
+          ${activitiesHtml || '<p class="empty">Belum ada aktivitas pada hari ini.</p>'}
+        </section>
+      `
+    })
+    .join('')
+
+  const printWin = window.open('', '_blank', 'width=900,height=700')
+  if (!printWin) {
+    errorMessage.value = 'Pop-up diblokir browser. Izinkan pop-up untuk menyimpan PDF.'
+    return
+  }
+
+  printWin.document.write(`<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Rencana Perjalanan - ${escapePdfHtml(destLabel)} | TripMate</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', Arial, sans-serif; color: #1e293b; margin: 0; padding: 28px; background: #fff; }
+    .header { border-bottom: 2px solid #347bd0; padding-bottom: 14px; margin-bottom: 20px; }
+    .brand { font-size: 12px; font-weight: 700; letter-spacing: 1.5px; color: #347bd0; text-transform: uppercase; }
+    h1 { margin: 6px 0 4px; font-size: 24px; color: #263951; }
+    .meta { font-size: 13px; color: #475569; margin: 0; }
+    .day-card { border: 1px solid #cbd5e1; border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; page-break-inside: avoid; }
+    .day-header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px; margin-bottom: 10px; }
+    .day-header h2 { margin: 0; font-size: 16px; color: #263951; }
+    .day-date { font-size: 12px; color: #347bd0; font-weight: 600; }
+    .day-desc { margin: 0 0 10px; font-size: 13px; color: #475569; }
+    .activity { padding: 8px 10px; border-left: 3px solid #347bd0; background: #f8fafc; border-radius: 6px; margin-bottom: 8px; }
+    .activity.done { border-left-color: #16a34a; background: #f0fdf4; }
+    .act-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .act-time { font-size: 12px; font-weight: 700; color: #347bd0; min-width: 78px; }
+    .act-name { font-size: 14px; font-weight: 700; color: #0f172a; flex: 1; }
+    .act-cost { font-size: 12px; font-weight: 600; color: #334155; background: #e2e8f0; padding: 2px 8px; border-radius: 99px; }
+    .act-loc { font-size: 12px; color: #475569; margin-top: 4px; }
+    .act-desc { font-size: 12.5px; color: #334155; margin-top: 4px; line-height: 1.45; }
+    .empty { font-size: 12.5px; color: #64748b; font-style: italic; }
+    .footer { margin-top: 20px; font-size: 11px; color: #64748b; text-align: center; }
+    @media print { body { padding: 12px; } }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">TripMate · Rencana Perjalanan</div>
+    <h1>${escapePdfHtml(destLabel)}</h1>
+    <p class="meta">Periode: ${escapePdfHtml(dateRange)} &nbsp;|&nbsp; ${itineraryDays.value.length} Hari &nbsp;|&nbsp; ${totalActivities.value} Aktivitas</p>
+  </div>
+  ${daysHtml}
+  <div class="footer">Dicetak dari TripMate — Plan your trip. Enjoy your journey.</div>
+</body>
+</html>`)
+  printWin.document.close()
+  printWin.focus()
+  setTimeout(() => printWin.print(), 250)
+}
+
 async function goToPackingList() {
   if (!itineraryDays.value.length) {
     errorMessage.value = 'Buat rencana perjalanan terlebih dahulu.'
@@ -1547,6 +1660,14 @@ watch(
               @click="goToPackingList"
             >
               ✨ Buat Daftar Perlengkapan
+            </button>
+
+            <button
+              type="button"
+              class="mt-3 w-full rounded-xl border border-[#347bd0] bg-white px-4 py-3 font-semibold text-[#347bd0] transition hover:bg-blue-50"
+              @click="exportItineraryPdf"
+            >
+              🖨 Cetak / Simpan PDF
             </button>
 
             <button
