@@ -145,10 +145,21 @@ function createItinerary() {
   const startDate = selectedFlight.departureDate
   const endDate = selectedFlight.returnDate || ''
 
+  if (booking.value.tripId) {
+    router.push({
+      path: '/itinerary',
+      query: {
+        tripId: String(booking.value.tripId),
+      },
+    })
+    return
+  }
+
   router.push({
     path: '/itinerary',
     query: {
       fromBooking: 'true',
+      ...(booking.value.id ? { bookingId: String(booking.value.id) } : {}),
       ...(startDate ? { startDate } : {}),
       ...(endDate ? { endDate } : {}),
     },

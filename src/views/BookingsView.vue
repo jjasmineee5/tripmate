@@ -308,6 +308,7 @@ function goToItineraryFromBooking(booking) {
     path: '/itinerary',
     query: {
       fromBooking: 'true',
+      ...(booking.id ? { bookingId: String(booking.id) } : {}),
       ...(selectedFlight.departureDate ? { startDate: selectedFlight.departureDate } : {}),
       ...(selectedFlight.returnDate ? { endDate: selectedFlight.returnDate } : {}),
     },
@@ -340,6 +341,7 @@ function goToPackingListFromBooking(booking) {
     path: '/packing-list',
     query: {
       fromBooking: 'true',
+      ...(booking.id ? { bookingId: String(booking.id) } : {}),
       destination: selectedFlight.destination || '',
       duration: String(duration),
     },

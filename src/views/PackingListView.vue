@@ -43,6 +43,33 @@ function getItineraryStorageKey() {
   return `tripmate-itinerary-user-${getUserId()}`
 }
 
+function getBookingPackingStorageKey(bookingId) {
+  return bookingId ? `tripmate-packing-user-${getUserId()}-booking-${bookingId}` : null
+}
+
+function getBookingItineraryStorageKey(bookingId) {
+  return bookingId ? `tripmate-itinerary-user-${getUserId()}-booking-${bookingId}` : null
+}
+
+function extractFlightContext(savedFlight) {
+  const outbound = savedFlight?.outboundFlight || savedFlight || null
+  if (!outbound || (!outbound.origin && !outbound.destination && !outbound.airline)) return null
+  const returning = savedFlight?.returnFlight || null
+  return {
+    origin: outbound.origin || '',
+    destination: outbound.destination || '',
+    departureDate: outbound.departureDate || '',
+    departureTime: outbound.departure || outbound.departureTime || '',
+    arrivalTime: outbound.arrival || outbound.arrivalTime || '',
+    airline: outbound.airline || '',
+    flightNumber: outbound.code || outbound.flightNumber || '',
+    hasReturnFlight: Boolean(returning),
+    returnDate: returning?.departureDate || '',
+  }
+}
+
+const activeBookingId = ref('')
+
 const destination = ref('')
 const duration = ref(3)
 const tripType = ref('liburan')
@@ -126,6 +153,7 @@ function resetAllState() {
   saveTimer = null
   loaded.value = false
   tripId.value = ''
+  activeBookingId.value = ''
   activeTripTitle.value = ''
   tripContextInvalid.value = false
   destination.value = ''
@@ -300,54 +328,67 @@ async function loadTripContextAndPackingList(requestedTripId, version) {
 }
 
 function loadStandaloneMode() {
-  // Mode mandiri (tanpa memilih trip): tidak pernah mengambil tripId lama atau data trip lain
+  // Mode mandiri / dari booking tanpa tripId: tidak pernah mengambil tripId lama atau data trip lain
   const savedStandalone = readStorage(getStandaloneStorageKey())
+  const savedFlight = readStorage('tripmate-selected-flight')
+  const queryBookingId = route.query.bookingId ? String(route.query.bookingId).trim() : ''
 
   if (route.query.fromBooking === 'true') {
+    const resolvedBookingId = queryBookingId || String(savedFlight?.sourceBookingId || '').trim()
+    activeBookingId.value = resolvedBookingId
+
     const queryDest = String(route.query.destination || '').trim()
     const queryDur = Number(route.query.duration)
-    const savedFlight = readStorage('tripmate-selected-flight')
-    const outbound = savedFlight?.outboundFlight || savedFlight || null
-    const returning = savedFlight?.returnFlight || null
+    const flightContext = extractFlightContext(savedFlight)
 
-    const flightContext = outbound
-      ? {
-          origin: outbound.origin || '',
-          destination: outbound.destination || '',
-          departureDate: outbound.departureDate || '',
-          departureTime: outbound.departure || outbound.departureTime || '',
-          arrivalTime: outbound.arrival || outbound.arrivalTime || '',
-          airline: outbound.airline || '',
-          flightNumber: outbound.code || outbound.flightNumber || '',
-          hasReturnFlight: Boolean(returning),
-          returnDate: returning?.departureDate || '',
-        }
-      : null
+    const bookingItinKey = getBookingItineraryStorageKey(resolvedBookingId)
+    const savedItinerary =
+      (bookingItinKey ? readStorage(bookingItinKey) : null) || readStorage(getItineraryStorageKey())
+    const itinerary = getItineraryContext(savedItinerary)
 
-    destination.value = queryDest || flightContext?.destination || ''
-    if (Number.isInteger(queryDur) && queryDur >= 1 && queryDur <= 90) {
+    const bookingPackKey = getBookingPackingStorageKey(resolvedBookingId)
+    const savedForBooking = bookingPackKey ? readStorage(bookingPackKey) : null
+
+    destination.value = savedForBooking?.destination || queryDest || flightContext?.destination || ''
+    if (savedForBooking?.duration) {
+      duration.value = Number(savedForBooking.duration) || 3
+    } else if (Number.isInteger(queryDur) && queryDur >= 1 && queryDur <= 90) {
       duration.value = queryDur
     } else {
       duration.value = getDuration(flightContext?.departureDate, flightContext?.returnDate) || 3
     }
 
+    if (savedForBooking?.tripType && allowedTripTypes.includes(savedForBooking.tripType)) {
+      tripType.value = savedForBooking.tripType
+    }
+
     linkedContext.value = {
       hasFlight: Boolean(flightContext),
-      hasItinerary: false,
+      hasItinerary: Boolean(itinerary),
       flight: flightContext,
-      itinerary: null,
+      itinerary,
     }
-    items.value = []
+    items.value = Array.isArray(savedForBooking?.items) ? savedForBooking.items : []
     return
   }
 
   if (route.query.fromItinerary === 'true') {
+    const resolvedBookingId = queryBookingId || String(savedFlight?.sourceBookingId || '').trim()
+    activeBookingId.value = resolvedBookingId
+
     const queryDest = String(route.query.destination || '').trim()
     const queryDur = Number(route.query.duration)
-    const savedItinerary = readStorage(getItineraryStorageKey())
+    const flightContext = extractFlightContext(savedFlight)
+
+    const bookingItinKey = getBookingItineraryStorageKey(resolvedBookingId)
+    const savedItinerary =
+      (bookingItinKey ? readStorage(bookingItinKey) : null) || readStorage(getItineraryStorageKey())
     const itinerary = getItineraryContext(savedItinerary)
 
-    destination.value = queryDest || itinerary?.destination || ''
+    const bookingPackKey = getBookingPackingStorageKey(resolvedBookingId)
+    const savedForBooking = bookingPackKey ? readStorage(bookingPackKey) : null
+
+    destination.value = queryDest || itinerary?.destination || flightContext?.destination || ''
     if (Number.isInteger(queryDur) && queryDur >= 1 && queryDur <= 90) {
       duration.value = queryDur
     } else {
@@ -355,14 +396,15 @@ function loadStandaloneMode() {
     }
 
     linkedContext.value = {
-      hasFlight: false,
+      hasFlight: Boolean(flightContext),
       hasItinerary: Boolean(itinerary),
-      flight: null,
+      flight: flightContext,
       itinerary,
     }
 
-    // Jika datang dari itinerary baru, tampilkan daftar mandiri hanya jika destinasi cocok
-    if (
+    if (savedForBooking && Array.isArray(savedForBooking.items) && savedForBooking.items.length > 0) {
+      items.value = savedForBooking.items
+    } else if (
       savedStandalone &&
       savedStandalone.destination &&
       destination.value &&
@@ -427,20 +469,24 @@ async function initPackingList() {
 function saveStandaloneToStorage() {
   if (tripId.value) return
   try {
+    const bookingPackKey = getBookingPackingStorageKey(activeBookingId.value)
+
     if (items.value.length === 0) {
       localStorage.removeItem(getStandaloneStorageKey())
+      if (bookingPackKey) localStorage.removeItem(bookingPackKey)
       return
     }
-    localStorage.setItem(
-      getStandaloneStorageKey(),
-      JSON.stringify({
-        destination: destination.value.trim(),
-        duration: Number(duration.value) || 3,
-        tripType: tripType.value,
-        items: items.value,
-        updatedAt: new Date().toISOString(),
-      }),
-    )
+    const payload = JSON.stringify({
+      destination: destination.value.trim(),
+      duration: Number(duration.value) || 3,
+      tripType: tripType.value,
+      items: items.value,
+      updatedAt: new Date().toISOString(),
+    })
+    localStorage.setItem(getStandaloneStorageKey(), payload)
+    if (bookingPackKey) {
+      localStorage.setItem(bookingPackKey, payload)
+    }
   } catch {
     errorMessage.value = 'Daftar perlengkapan mandiri tidak dapat disimpan di browser.'
   }

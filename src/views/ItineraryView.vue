@@ -97,6 +97,20 @@ function getItineraryStorageKey() {
   return userId != null ? `tripmate-itinerary-user-${userId}` : null
 }
 
+function getActiveBookingId() {
+  if (route.query.bookingId) return String(route.query.bookingId).trim()
+  if (route.query.fromBooking === 'true' && selectedFlight.value?.sourceBookingId) {
+    return String(selectedFlight.value.sourceBookingId).trim()
+  }
+  return ''
+}
+
+function getBookingItineraryStorageKey(bookingId = getActiveBookingId()) {
+  const baseKey = getItineraryStorageKey()
+  if (!baseKey || !bookingId) return null
+  return `${baseKey}-booking-${bookingId}`
+}
+
 const destination = ref('')
 const startDate = ref('')
 const endDate = ref('')
@@ -168,6 +182,12 @@ async function saveItinerary() {
       throw new Error('ID akun tidak ditemukan. Silakan login kembali.')
     }
     localStorage.setItem(itineraryStorageKey, JSON.stringify(savedData))
+
+    // Simpan juga per kode pemesanan agar saat dibuka kembali dari Riwayat Pemesanan tidak kosong
+    const bookingStorageKey = getBookingItineraryStorageKey()
+    if (bookingStorageKey) {
+      localStorage.setItem(bookingStorageKey, JSON.stringify(savedData))
+    }
 
     // Verifikasi localStorage
     const verification = localStorage.getItem(itineraryStorageKey)
@@ -293,6 +313,22 @@ function applyBookingContext() {
 
   if (route.query.endDate) {
     endDate.value = String(route.query.endDate)
+  }
+
+  // Jika pemesanan ini sudah pernah punya itinerary tersimpan, muat kembali alih-alih dikosongkan
+  const bookingStorageKey = getBookingItineraryStorageKey()
+  const savedForBooking = bookingStorageKey ? readJson(bookingStorageKey) : null
+  if (savedForBooking && Array.isArray(savedForBooking.days) && savedForBooking.days.length > 0) {
+    destination.value = savedForBooking.destination || destination.value
+    startDate.value = savedForBooking.startDate || startDate.value
+    endDate.value = savedForBooking.endDate || endDate.value
+    preferences.value = savedForBooking.preferences || preferences.value
+    budget.value = savedForBooking.budget || budget.value
+    itineraryDays.value = normalizeDays(savedForBooking.days)
+    selectedDay.value = 0
+    errorMessage.value = ''
+    successMessage.value = ''
+    return
   }
 
   itineraryDays.value = []
@@ -874,10 +910,12 @@ async function goToPackingList() {
         },
       })
     } else {
+      const activeBookingId = getActiveBookingId()
       router.push({
         path: '/packing-list',
         query: {
           fromItinerary: 'true',
+          ...(activeBookingId ? { bookingId: activeBookingId } : {}),
           destination: destination.value.trim(),
           ...(startDate.value && endDate.value
             ? {
