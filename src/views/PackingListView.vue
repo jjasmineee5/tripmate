@@ -404,47 +404,15 @@ function loadStandaloneMode() {
 
     if (savedForBooking && Array.isArray(savedForBooking.items) && savedForBooking.items.length > 0) {
       items.value = savedForBooking.items
-    } else if (
-      savedStandalone &&
-      savedStandalone.destination &&
-      destination.value &&
-      savedStandalone.destination.toLowerCase() === destination.value.toLowerCase() &&
-      Array.isArray(savedStandalone.items)
-    ) {
-      items.value = savedStandalone.items
     } else {
       items.value = []
     }
     return
   }
 
-  // Dibuka langsung dari navbar tanpa memilih trip: hanya pulihkan jika memang ada item tersimpan
-  if (
-    savedStandalone &&
-    typeof savedStandalone === 'object' &&
-    !Array.isArray(savedStandalone) &&
-    Array.isArray(savedStandalone.items) &&
-    savedStandalone.items.length > 0
-  ) {
-    const cleanedItems = savedStandalone.items
-      .map((item, index) => ({
-        id: item.id ?? `${Date.now()}-${index}`,
-        name: String(item.name || '').trim(),
-        category: item.category || 'Lainnya',
-        packed: Boolean(item.packed),
-      }))
-      .filter((item) => item.name)
-
-    if (cleanedItems.length > 0) {
-      destination.value = String(savedStandalone.destination || '')
-      const savedDur = Number(savedStandalone.duration)
-      duration.value = Number.isInteger(savedDur) && savedDur >= 1 && savedDur <= 90 ? savedDur : 3
-      tripType.value = allowedTripTypes.includes(savedStandalone.tripType)
-        ? savedStandalone.tripType
-        : 'liburan'
-      items.value = cleanedItems
-    }
-  }
+  // Dibuka langsung dari navbar (tanpa tripId / bookingId): selalu mulai bersih untuk daftar baru
+  // (konsisten dengan halaman Rencana Perjalanan agar bekas generate sebelumnya tidak nyangkut)
+  items.value = []
 }
 
 async function initPackingList() {
@@ -472,8 +440,11 @@ function saveStandaloneToStorage() {
     const bookingPackKey = getBookingPackingStorageKey(activeBookingId.value)
 
     if (items.value.length === 0) {
-      localStorage.removeItem(getStandaloneStorageKey())
-      if (bookingPackKey) localStorage.removeItem(bookingPackKey)
+      if (bookingPackKey) {
+        localStorage.removeItem(bookingPackKey)
+      } else {
+        localStorage.removeItem(getStandaloneStorageKey())
+      }
       return
     }
     const payload = JSON.stringify({
@@ -483,9 +454,11 @@ function saveStandaloneToStorage() {
       items: items.value,
       updatedAt: new Date().toISOString(),
     })
-    localStorage.setItem(getStandaloneStorageKey(), payload)
+    // Jika berasal dari booking, simpan khusus per bookingId tanpa mencemari halaman mandiri
     if (bookingPackKey) {
       localStorage.setItem(bookingPackKey, payload)
+    } else {
+      localStorage.setItem(getStandaloneStorageKey(), payload)
     }
   } catch {
     errorMessage.value = 'Daftar perlengkapan mandiri tidak dapat disimpan di browser.'
