@@ -9,13 +9,22 @@
 const mysql = require('mysql2/promise')
 require('dotenv').config()
 
+const dbHost = String(process.env.DB_HOST || 'localhost').trim()
+const dbPort = Number(String(process.env.DB_PORT || '3306').trim()) || 3306
+const dbUser = String(process.env.DB_USER || 'tripmate').trim()
+const dbPassword = String(process.env.DB_PASSWORD || 'ippl_jasmine').trim()
+const dbName = String(process.env.DB_NAME || 'tripmate_db').trim()
+const useSsl =
+  String(process.env.DB_SSL || '').trim().toLowerCase() === 'true' ||
+  dbHost.toLowerCase().includes('aivencloud.com')
+
 const db = mysql.createPool({
-  host: process.env.DB_HOST || 'localhost',
-  port: Number(process.env.DB_PORT) || 3306,
-  user: process.env.DB_USER || 'tripmate',
-  password: process.env.DB_PASSWORD || 'ippl_jasmine',
-  database: process.env.DB_NAME || 'tripmate_db',
-  ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : undefined,
+  host: dbHost,
+  port: dbPort,
+  user: dbUser,
+  password: dbPassword,
+  database: dbName,
+  ssl: useSsl ? { rejectUnauthorized: false } : undefined,
   waitForConnections: true,
   connectionLimit: 10,
   queueLimit: 0,

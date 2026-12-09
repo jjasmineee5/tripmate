@@ -91,6 +91,7 @@ app.get('/api/health', async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Database MySQL tidak terhubung',
+      code: error.code || 'UNKNOWN',
     })
   }
 })
