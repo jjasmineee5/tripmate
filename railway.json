@@ -1,9 +1,9 @@
 {
   "$schema": "https://railway.com/railway.schema.json",
   "build": {
-    "buildCommand": "cd backend && npm install"
+    "buildCommand": "if [ -d backend ]; then cd backend; fi && npm install"
   },
   "deploy": {
-    "startCommand": "cd backend && npm start"
+    "startCommand": "if [ -d backend ]; then cd backend; fi && npm start"
   }
 }
