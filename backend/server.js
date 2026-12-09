@@ -11,6 +11,14 @@ const express = require('express')
 const db = require('./database')
 const { verifyToken } = require('./authMiddleware')
 const { createRateLimiter } = require('./rateLimitMiddleware')
+const {
+  TRIPMATE_SYSTEM_INSTRUCTION,
+  sanitizeTextInput,
+  validateDestinationInput,
+  validateOptionalPreferenceInput,
+  sanitizeItineraryDaysForAi,
+  wrapUserData,
+} = require('./aiGuardrails')
 const cors = require('cors')
 require('dotenv').config()
 const { GoogleGenAI } = require('@google/genai')
@@ -190,6 +198,10 @@ async function generateItineraryWithRetry(ai, prompt, maxAttempts = 3) {
         return await ai.models.generateContent({
           model,
           contents: prompt,
+          config: {
+            systemInstruction: TRIPMATE_SYSTEM_INSTRUCTION,
+            responseMimeType: 'application/json',
+          },
         })
       } catch (error) {
         if (!isRetryableGeminiError(error)) {
@@ -382,12 +394,33 @@ app.post('/api/itinerary', verifyToken, aiRateLimiter, async (req, res) => {
   try {
     const { destination, startDate, endDate, preferences, budget, flight } = req.body || {}
 
-    if (typeof destination !== 'string' || !destination.trim() || !startDate || !endDate) {
+    if (!startDate || !endDate) {
       return res.status(400).json({
         success: false,
         message: 'Destinasi, tanggal mulai, dan tanggal selesai wajib diisi.',
       })
     }
+
+    const destCheck = validateDestinationInput(destination)
+    if (!destCheck.ok) {
+      return res.status(400).json({
+        success: false,
+        message: destCheck.message,
+      })
+    }
+    const cleanDestination = destCheck.value
+
+    const prefCheck = validateOptionalPreferenceInput(preferences, {
+      fieldName: 'Preferensi',
+      maxLength: 300,
+    })
+    if (!prefCheck.ok) {
+      return res.status(400).json({
+        success: false,
+        message: prefCheck.message,
+      })
+    }
+    const cleanPreferences = prefCheck.value || 'Tidak ditentukan'
 
     const datePattern = /^\d{4}-\d{2}-\d{2}$/
     if (!datePattern.test(startDate) || !datePattern.test(endDate)) {
@@ -434,51 +467,51 @@ app.post('/api/itinerary', verifyToken, aiRateLimiter, async (req, res) => {
     const pacing = getPacing(totalDays)
     const budgetGuidance = getBudgetGuidance(selectedBudget)
 
-    const flightContext = flight
-      ? `
-TIKET PENERBANGAN YANG DIPILIH:
-- Asal: ${flight.origin || 'Tidak tersedia'}
-- Tujuan: ${flight.destination || 'Tidak tersedia'}
-- Tanggal pergi: ${flight.departureDate || flight.outboundDate || startDate}
-- Jam berangkat: ${flight.departureTime || flight.outboundTime || 'Tidak tersedia'}
-- Jam tiba: ${flight.arrivalTime || 'Tidak tersedia'}
-- Tiket pulang dipilih: ${
-          flight.hasReturnFlight === true
-            ? 'Ya'
-            : flight.hasReturnFlight === false
-              ? 'Tidak'
-              : flight.returnDate
-                ? 'Tanggal pulang tersedia; verifikasi tiket pulang'
-                : 'Tidak diketahui'
-        }
-- Tanggal pulang: ${
-          flight.hasReturnFlight === false
-            ? 'Tidak ada tiket pulang yang dipilih'
-            : flight.returnDate || 'Tidak tersedia'
-        }
-- Jam berangkat pulang: ${flight.returnDeparture || 'Tidak tersedia'}
-- Jam tiba pulang: ${flight.returnArrival || 'Tidak tersedia'}
+    const safeFlight =
+      flight && typeof flight === 'object'
+        ? {
+            origin: sanitizeTextInput(flight.origin || '', 100) || 'Tidak tersedia',
+            destination: sanitizeTextInput(flight.destination || '', 100) || 'Tidak tersedia',
+            departureDate:
+              sanitizeTextInput(flight.departureDate || flight.outboundDate || startDate, 20) ||
+              startDate,
+            departureTime:
+              sanitizeTextInput(flight.departureTime || flight.outboundTime || '', 20) ||
+              'Tidak tersedia',
+            arrivalTime: sanitizeTextInput(flight.arrivalTime || '', 20) || 'Tidak tersedia',
+            hasReturnFlight:
+              flight.hasReturnFlight === true
+                ? true
+                : flight.hasReturnFlight === false
+                  ? false
+                  : null,
+            returnDate:
+              flight.hasReturnFlight === false
+                ? 'Tidak ada tiket pulang yang dipilih'
+                : sanitizeTextInput(flight.returnDate || '', 20) || 'Tidak tersedia',
+            returnDeparture:
+              sanitizeTextInput(flight.returnDeparture || '', 20) || 'Tidak tersedia',
+            returnArrival: sanitizeTextInput(flight.returnArrival || '', 20) || 'Tidak tersedia',
+          }
+        : null
 
-Jangan menganggap ada penerbangan pulang jika hasReturnFlight bernilai false.
-`
-      : 'Tidak ada tiket yang dipilih. Jangan mengarang jadwal penerbangan.'
+    const userDataBlock = wrapUserData({
+      destination: cleanDestination,
+      startDate,
+      endDate,
+      totalDays,
+      preferences: cleanPreferences,
+      budgetCategory: selectedBudget,
+      flight: safeFlight,
+    })
 
     const prompt = `
-Kamu adalah travel planner TripMate.
-Buat itinerary harian yang konkret, detail, realistis, dan sesuai kebutuhan pengguna.
+Buat itinerary harian yang konkret, detail, realistis, dan sesuai data pengguna berikut.
 
-DESTINASI: ${destination.trim()}
-TANGGAL PERJALANAN: ${startDate} sampai ${endDate}
-DURASI: ${totalDays} hari
-PREFERENSI: ${
-      typeof preferences === 'string' && preferences.trim()
-        ? preferences.trim()
-        : 'Tidak ditentukan'
-    }
-ANGGARAN YANG DIPILIH: ${selectedBudget}
+${userDataBlock}
 
+PANDUAN ANGGARAN:
 ${budgetGuidance}
-${flightContext}
 
 RITME PERJALANAN:
 ${pacing}
@@ -497,7 +530,7 @@ ATURAN:
 11. Jangan menganggap anggaran aktivitas termasuk tiket pesawat.
 12. Sesuaikan hari kedatangan dengan jam tiba jika tersedia.
 13. Jika tiket pulang dipilih, beri waktu untuk berkemas dan menuju bandara.
-14. Jika tidak ada tiket pulang, jangan mengarang jadwal penerbangan pulang.
+14. Jika tidak ada tiket pulang (atau flight bernilai null), jangan mengarang jadwal penerbangan.
 15. Jika jam penerbangan tidak tersedia, jelaskan bahwa waktu perjalanan perlu dikonfirmasi.
 16. Waktu harus menggunakan format 24 jam HH:mm dan urut kronologis.
 17. Setiap aktivitas wajib memiliki time, name, location, description, dan estimatedCost.
@@ -590,12 +623,14 @@ app.post('/api/packing-list', verifyToken, aiRateLimiter, async (req, res) => {
   try {
     const { destination, duration, tripType, flight, itinerary } = req.body || {}
 
-    if (typeof destination !== 'string' || !destination.trim() || destination.trim().length > 100) {
+    const destCheck = validateDestinationInput(destination)
+    if (!destCheck.ok) {
       return res.status(400).json({
         success: false,
-        message: 'Tujuan perjalanan wajib diisi, maksimal 100 karakter.',
+        message: destCheck.message,
       })
     }
+    const cleanDestination = destCheck.value
 
     const totalDays = Number(duration)
     if (!Number.isInteger(totalDays) || totalDays < 1 || totalDays > 90) {
@@ -633,75 +668,42 @@ app.post('/api/packing-list', verifyToken, aiRateLimiter, async (req, res) => {
     const source = itinerary?.itinerary || itinerary
     const rawDays = Array.isArray(source?.days) ? source.days : Array.isArray(source) ? source : []
 
-    const itineraryDays = rawDays.slice(0, 90).map((day, index) => ({
-      day: Number(day.day) || index + 1,
-      date: String(day.date || '').slice(0, 20),
-      title: String(day.title || '').slice(0, 150),
-      activities: (Array.isArray(day.activities) ? day.activities : [])
-        .slice(0, 20)
-        .map((activity) => ({
-          time: String(activity.time || '').slice(0, 20),
-          name: String(activity.name || activity.title || '').slice(0, 150),
-          location: String(activity.location || '').slice(0, 150),
-          description: String(activity.description || '').slice(0, 250),
-        })),
-    }))
+    let itineraryDays = []
+    if (rawDays.length > 0) {
+      const sanitizedItin = sanitizeItineraryDaysForAi(rawDays, 90)
+      if (!sanitizedItin.ok) {
+        return res.status(400).json({
+          success: false,
+          message: sanitizedItin.message,
+        })
+      }
+      itineraryDays = sanitizedItin.days
+    }
 
     const hasItinerary = itineraryDays.some((day) => day.activities.length > 0)
 
-    const flightContext = flightInfo
-      ? `
-INFORMASI TIKET:
-- Asal: ${flightInfo.origin || 'Tidak diketahui'}
-- Tujuan: ${flightInfo.destination || 'Tidak diketahui'}
-- Tanggal berangkat: ${flightInfo.departureDate || 'Tidak diketahui'}
-- Jam berangkat: ${flightInfo.departureTime || 'Tidak diketahui'}
-- Jam tiba: ${flightInfo.arrivalTime || 'Tidak diketahui'}
-- Maskapai: ${flightInfo.airline || 'Tidak diketahui'}
-- Nomor penerbangan: ${flightInfo.flightNumber || 'Tidak diketahui'}
-- Tiket pulang dipilih: ${flightInfo.hasReturnFlight ? 'Ya' : 'Tidak atau tidak tersedia'}
-- Tanggal pulang: ${flightInfo.returnDate || 'Tidak tersedia'}
-
-Pertimbangkan dokumen perjalanan dan kebutuhan selama penerbangan.
-Jangan mengarang batas bagasi spesifik maskapai atau menganggap ada tiket pulang jika tidak tercatat.
-`
-      : 'Tidak ada informasi tiket yang tersedia. Jangan mengarang jadwal penerbangan.'
-
-    const itineraryContext = hasItinerary
-      ? `
-ITINERARY PENGGUNA:
-${JSON.stringify(itineraryDays, null, 2)}
-
-Gunakan aktivitas yang tercantum untuk memilih barang yang relevan.
-Aktivitas pantai dapat membutuhkan pakaian renang dan sunscreen;
-hiking dapat membutuhkan sepatu yang sesuai dan botol minum;
-aktivitas bisnis dapat membutuhkan pakaian formal dan perlengkapan kerja.
-Jangan menyarankan perlengkapan aktivitas yang tidak didukung itinerary.
-`
-      : 'Belum ada aktivitas itinerary. Buat daftar berdasarkan tujuan, durasi, dan jenis perjalanan.'
+    const packingUserData = wrapUserData({
+      destination: cleanDestination,
+      durationDays: totalDays,
+      tripType: selectedType,
+      flight: flightInfo,
+      itineraryDays: hasItinerary ? itineraryDays : null,
+    })
 
     const prompt = `
-Kamu adalah asisten perjalanan TripMate yang membantu pengguna menyiapkan barang bawaan secara praktis, natural, dan personal.
+Buat daftar barang bawaan yang perlu disiapkan secara praktis, natural, dan personal berdasarkan data perjalanan berikut.
 
-TUJUAN PERJALANAN: ${destination.trim()}
-DURASI: ${totalDays} hari
-JENIS PERJALANAN: ${selectedType}
-
-${flightContext}
-
-${itineraryContext}
-
-Buat daftar barang bawaan yang perlu disiapkan.
+${packingUserData}
 
 ATURAN:
 1. Gunakan bahasa Indonesia yang natural dan jelas.
 2. Sesuaikan jumlah pakaian dengan durasi perjalanan.
 3. Pertimbangkan dokumen, pakaian, perlengkapan mandi, elektronik, kebutuhan pribadi, dan perlengkapan aktivitas jika relevan.
-4. Sesuaikan barang dengan destinasi dan kegiatan itinerary.
+4. Sesuaikan barang dengan destinasi dan kegiatan itinerary (jika itineraryDays tersedia). Jangan menyarankan perlengkapan aktivitas yang tidak didukung itinerary.
 5. Jangan menganggap kondisi cuaca tertentu sebagai fakta jika tidak diketahui.
 6. Hindari duplikasi dan barang yang tidak diperlukan.
 7. Jangan menjadikan obat resep tertentu sebagai kebutuhan wajib.
-8. Untuk perjalanan pesawat, pertimbangkan dokumen dan kebutuhan selama penerbangan, tetapi jangan mengarang aturan bagasi maskapai.
+8. Jika flight tersedia, pertimbangkan dokumen dan kebutuhan selama penerbangan, tetapi jangan mengarang aturan bagasi maskapai atau jadwal pulang jika tidak tercatat.
 9. Buat sekitar 15-30 barang yang relevan; jangan menambah barang hanya demi jumlah.
 10. Nama barang harus spesifik, misalnya "3 kaos untuk aktivitas harian", bukan hanya "Baju".
 11. Kelompokkan barang ke kategori seperti Pakaian, Dokumen, Elektronik, Perlengkapan Pribadi, Kesehatan, dan Perlengkapan Aktivitas.

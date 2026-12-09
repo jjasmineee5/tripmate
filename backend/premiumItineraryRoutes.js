@@ -14,6 +14,13 @@ const { GoogleGenAI } = require('@google/genai')
 const { verifyToken } = require('./authMiddleware')
 const { verifyPremium } = require('./premiumMiddleware')
 const { createRateLimiter } = require('./rateLimitMiddleware')
+const {
+  TRIPMATE_SYSTEM_INSTRUCTION,
+  validateDestinationInput,
+  validateOptionalPreferenceInput,
+  sanitizeItineraryDaysForAi,
+  wrapUserData,
+} = require('./aiGuardrails')
 
 const router = express.Router()
 
@@ -48,168 +55,7 @@ function parseGeminiJson(text) {
   }
 }
 
-// [FITUR PREMIUM 1 / UC-020] Penyesuaian itinerary sesuai target budget pengguna
-// Dipanggil dari tombol "Sesuaikan Budget" di src/views/ItineraryView.vue
-router.post('/adjust-budget', async (req, res) => {
-  try {
-    const { itinerary, targetBudget, destination } = req.body || {}
-    const sourceDays = Array.isArray(itinerary) ? itinerary : itinerary?.days
-
-    if (!Array.isArray(sourceDays) || sourceDays.length === 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Itinerary yang akan disesuaikan wajib diisi.',
-      })
-    }
-
-    const budget = Number(targetBudget)
-
-    if (!Number.isFinite(budget) || budget <= 0) {
-      return res.status(400).json({
-        success: false,
-        message: 'Target budget harus berupa angka lebih dari 0.',
-      })
-    }
-
-    if (typeof destination !== 'string' || !destination.trim() || destination.trim().length > 100) {
-      return res.status(400).json({
-        success: false,
-        message: 'Destinasi perjalanan tidak valid.',
-      })
-    }
-
-    const ai = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
-    })
-
-    const prompt = `
-Kamu adalah AI perencana perjalanan TripMate.
-
-TUGAS:
-Sesuaikan itinerary perjalanan pengguna agar lebih sesuai
-dengan target budget yang diberikan.
-
-DESTINASI: ${destination.trim()}
-TARGET BUDGET: Rp${budget.toLocaleString('id-ID')}
-
-ITINERARY SEBELUM PENYESUAIAN:
-${JSON.stringify(sourceDays, null, 2)}
-
-ATURAN:
-1. Gunakan bahasa Indonesia yang natural.
-2. Pertahankan jumlah hari perjalanan.
-3. Pertahankan tanggal dan nomor hari jika tersedia.
-4. Sesuaikan aktivitas, lokasi, dan perkiraan biaya agar
-   lebih sesuai dengan target budget.
-5. Prioritaskan alternatif yang lebih hemat jika diperlukan.
-6. Jangan menghilangkan aktivitas penting tanpa alasan.
-7. Jangan mengarang harga pasti. Berikan estimasi biaya.
-8. Jika target budget tidak realistis, jelaskan keterbatasannya
-   melalui deskripsi itinerary.
-9. Jangan mengubah struktur JSON.
-10. Setiap aktivitas harus memiliki time, name, location,
-    description, dan estimatedCost.
-11. Balas hanya dengan JSON valid tanpa Markdown.
-
-FORMAT:
-{
-  "days": [
-    {
-      "day": 1,
-      "date": "",
-      "title": "",
-      "description": "",
-      "activities": [
-        {
-          "time": "09:00",
-          "name": "",
-          "location": "",
-          "description": "",
-          "estimatedCost": 0
-        }
-      ]
-    }
-  ]
-}
-`
-
-  const models = [
-  'gemini-3.5-flash-lite',
-  'gemini-3.6-flash',
-  'gemini-3.8-flash',
-]
-
-    let response
-    let lastError
-
-    for (const model of models) {
-      try {
-        response = await ai.models.generateContent({
-          model,
-          contents: prompt,
-        })
-        break
-      } catch (error) {
-        lastError = error
-      }
-    }
-
-    if (!response) {
-      throw lastError || new Error('AI gagal menghasilkan itinerary.')
-    }
-
-    const result = parseGeminiJson(response.text || '')
-
-    if (!Array.isArray(result.days) || result.days.length !== sourceDays.length) {
-      return res.status(502).json({
-        success: false,
-        message: 'AI menghasilkan itinerary yang tidak sesuai. Silakan coba lagi.',
-      })
-    }
-
-    const adjustedDays = result.days.map((day, index) => ({
-      day: Number(day.day) || index + 1,
-      date: typeof day.date === 'string' ? day.date : '',
-      title: String(day.title || `Hari ${index + 1}`),
-      description: String(day.description || ''),
-      activities: (Array.isArray(day.activities) ? day.activities : []).map((activity) => {
-        const cost =
-          activity.estimatedCost !== null &&
-          activity.estimatedCost !== undefined &&
-          activity.estimatedCost !== ''
-            ? Number(activity.estimatedCost)
-            : null
-
-        return {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          time: /^\d{2}:\d{2}$/.test(String(activity.time || '')) ? activity.time : '09:00',
-          name: String(activity.name || 'Aktivitas'),
-          location: String(activity.location || ''),
-          description: String(activity.description || ''),
-          estimatedCost: cost !== null && Number.isFinite(cost) ? Math.max(0, cost) : null,
-        }
-      }),
-    }))
-
-    return res.json({
-      success: true,
-      message: 'Itinerary berhasil disesuaikan berdasarkan budget.',
-      itinerary: {
-        days: adjustedDays,
-      },
-      targetBudget: budget,
-    })
-  } catch (error) {
-    console.error('Gagal menyesuaikan budget itinerary:', error.message)
-
-    return res.status(500).json({
-      success: false,
-      message: 'Gagal menyesuaikan itinerary berdasarkan budget.',
-    })
-  }
-})
-
-// Helper untuk memanggil Gemini dengan fallback model
+// Helper untuk memanggil Gemini dengan fallback model + System Instruction ketat + JSON mode
 async function callGeminiWithFallback(prompt) {
   if (!process.env.GEMINI_API_KEY) {
     throw new Error('GEMINI_API_KEY belum diatur di backend/.env.')
@@ -217,15 +63,22 @@ async function callGeminiWithFallback(prompt) {
 
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
   const models = [
-  'gemini-3.5-flash-lite',
-  'gemini-3.6-flash',
-  'gemini-3.8-flash',
-]
+    'gemini-3.5-flash-lite',
+    'gemini-3.6-flash',
+    'gemini-3.8-flash',
+  ]
   let lastError
 
   for (const model of models) {
     try {
-      return await ai.models.generateContent({ model, contents: prompt })
+      return await ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          systemInstruction: TRIPMATE_SYSTEM_INSTRUCTION,
+          responseMimeType: 'application/json',
+        },
+      })
     } catch (error) {
       lastError = error
     }
@@ -234,13 +87,31 @@ async function callGeminiWithFallback(prompt) {
   throw lastError || new Error('AI gagal menghasilkan respons.')
 }
 
+function handleAiRouteError(res, error, fallbackMessage) {
+  const status = Number(error?.status || error?.code)
+  console.error(`${fallbackMessage}:`, status || '', error?.message || error)
+
+  if ([429, 500, 502, 503, 504].includes(status)) {
+    return res.status(503).json({
+      success: false,
+      message:
+        'Layanan AI sedang sibuk atau sementara tidak tersedia. Tunggu sebentar, lalu coba lagi.',
+    })
+  }
+
+  return res.status(500).json({
+    success: false,
+    message: fallbackMessage,
+  })
+}
+
 function mapNormalizedDays(days) {
   return days.map((day, index) => ({
     day: Number(day.day) || index + 1,
-    date: typeof day.date === 'string' ? day.date : '',
-    title: String(day.title || `Hari ${index + 1}`),
-    description: String(day.description || ''),
-    activities: (Array.isArray(day.activities) ? day.activities : []).map((activity) => {
+    date: typeof day.date === 'string' ? day.date.slice(0, 20) : '',
+    title: String(day.title || `Hari ${index + 1}`).slice(0, 150),
+    description: String(day.description || '').slice(0, 400),
+    activities: (Array.isArray(day.activities) ? day.activities : []).slice(0, 25).map((activity) => {
       const cost =
         activity.estimatedCost !== null &&
         activity.estimatedCost !== undefined &&
@@ -251,16 +122,140 @@ function mapNormalizedDays(days) {
       return {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         time: /^\d{2}:\d{2}$/.test(String(activity.time || '')) ? activity.time : '09:00',
-        name: String(activity.name || 'Aktivitas'),
-        location: String(activity.location || ''),
-        description: String(activity.description || ''),
+        name: String(activity.name || 'Aktivitas').slice(0, 150),
+        location: String(activity.location || '').slice(0, 150),
+        description: String(activity.description || '').slice(0, 350),
         estimatedCost: cost !== null && Number.isFinite(cost) ? Math.max(0, cost) : null,
       }
     }),
   }))
 }
 
-// UC-017: Mempersonalisasi Rencana Perjalanan berdasarkan preferensi lebih spesifik
+function normalizeRecommendationItems(rawList, type = 'activity') {
+  if (!Array.isArray(rawList)) return []
+  return rawList
+    .slice(0, 8)
+    .map((item) => {
+      if (!item || typeof item !== 'object') return null
+      const name = String(item.name || '').trim().slice(0, 150)
+      if (!name) return null
+      const rawCost = item.estimatedCost
+      const parsedCost =
+        rawCost !== null && rawCost !== undefined && rawCost !== '' ? Number(rawCost) : null
+      const estimatedCost =
+        parsedCost !== null && Number.isFinite(parsedCost) ? Math.max(0, parsedCost) : null
+
+      if (type === 'place') {
+        return {
+          name,
+          category: String(item.category || 'Tempat Makan / Kegiatan').trim().slice(0, 60),
+          nearLocation: String(item.nearLocation || '').trim().slice(0, 150),
+          description: String(item.description || '').trim().slice(0, 350),
+          estimatedCost,
+        }
+      }
+
+      return {
+        name,
+        location: String(item.location || '').trim().slice(0, 150),
+        bestTime: String(item.bestTime || 'Fleksibel').trim().slice(0, 60),
+        description: String(item.description || '').trim().slice(0, 350),
+        estimatedCost,
+      }
+    })
+    .filter(Boolean)
+}
+
+// [FITUR PREMIUM 1 / UC-020] Penyesuaian itinerary sesuai target budget pengguna
+// Dipanggil dari tombol "Sesuaikan Budget" di src/views/ItineraryView.vue
+router.post('/adjust-budget', async (req, res) => {
+  try {
+    const { itinerary, targetBudget, destination } = req.body || {}
+    const sourceDays = Array.isArray(itinerary) ? itinerary : itinerary?.days
+
+    const itinCheck = sanitizeItineraryDaysForAi(sourceDays, 30)
+    if (!itinCheck.ok) {
+      return res.status(400).json({
+        success: false,
+        message: itinCheck.message || 'Itinerary yang akan disesuaikan wajib diisi.',
+      })
+    }
+
+    const budget = Number(targetBudget)
+    if (!Number.isFinite(budget) || budget <= 0 || budget > 10000000000) {
+      return res.status(400).json({
+        success: false,
+        message: 'Target budget harus berupa angka lebih dari 0.',
+      })
+    }
+
+    const destCheck = validateDestinationInput(destination)
+    if (!destCheck.ok) {
+      return res.status(400).json({
+        success: false,
+        message: destCheck.message,
+      })
+    }
+
+    const userDataBlock = wrapUserData({
+      destination: destCheck.value,
+      targetBudgetIdr: budget,
+      currentItineraryDays: itinCheck.days,
+    })
+
+    const prompt = `
+TUGAS: Sesuaikan itinerary perjalanan pengguna agar lebih sesuai dengan target budget yang diberikan.
+
+${userDataBlock}
+
+ATURAN:
+1. Gunakan bahasa Indonesia yang natural.
+2. Pertahankan jumlah hari perjalanan (${itinCheck.days.length} hari), tanggal, dan nomor hari.
+3. Sesuaikan aktivitas, lokasi, dan perkiraan biaya agar lebih sesuai dengan target budget.
+4. Prioritaskan alternatif yang lebih hemat jika diperlukan.
+5. Jangan menghilangkan aktivitas penting tanpa alasan.
+6. Jangan mengarang harga pasti. Berikan estimasi biaya realistis.
+7. Jika target budget tidak realistis, jelaskan keterbatasannya melalui deskripsi itinerary.
+8. Jangan mengubah struktur JSON. Setiap aktivitas wajib memiliki time, name, location, description, dan estimatedCost.
+9. Balas hanya dengan JSON valid tanpa Markdown.
+
+FORMAT:
+{
+  "days": [
+    {
+      "day": 1,
+      "date": "",
+      "title": "",
+      "description": "",
+      "activities": [
+        { "time": "09:00", "name": "", "location": "", "description": "", "estimatedCost": 0 }
+      ]
+    }
+  ]
+}
+`
+
+    const response = await callGeminiWithFallback(prompt)
+    const result = parseGeminiJson(response.text || '')
+
+    if (!Array.isArray(result.days) || result.days.length !== itinCheck.days.length) {
+      return res.status(502).json({
+        success: false,
+        message: 'AI menghasilkan itinerary yang tidak sesuai. Silakan coba lagi.',
+      })
+    }
+
+    return res.json({
+      success: true,
+      message: 'Itinerary berhasil disesuaikan berdasarkan budget.',
+      itinerary: { days: mapNormalizedDays(result.days) },
+      targetBudget: budget,
+    })
+  } catch (error) {
+    return handleAiRouteError(res, error, 'Gagal menyesuaikan itinerary berdasarkan budget.')
+  }
+})
+
 // [FITUR PREMIUM 2 / UC-017] Personalisasi itinerary berdasarkan preferensi spesifik
 // Dipanggil dari tombol "Personalisasi" di src/views/ItineraryView.vue
 router.post('/personalize', async (req, res) => {
@@ -268,39 +263,49 @@ router.post('/personalize', async (req, res) => {
     const { itinerary, specificPreferences, destination } = req.body || {}
     const sourceDays = Array.isArray(itinerary) ? itinerary : itinerary?.days
 
-    if (!Array.isArray(sourceDays) || sourceDays.length === 0) {
+    const itinCheck = sanitizeItineraryDaysForAi(sourceDays, 30)
+    if (!itinCheck.ok) {
       return res.status(400).json({
         success: false,
-        message: 'Itinerary yang akan dipersonalisasi wajib diisi.',
+        message: itinCheck.message || 'Itinerary yang akan dipersonalisasi wajib diisi.',
       })
     }
 
-    if (typeof specificPreferences !== 'string' || !specificPreferences.trim()) {
+    const prefCheck = validateOptionalPreferenceInput(specificPreferences, {
+      fieldName: 'Preferensi spesifik',
+      maxLength: 300,
+      required: true,
+    })
+    if (!prefCheck.ok) {
       return res.status(400).json({
         success: false,
-        message: 'Preferensi spesifik wajib diisi.',
+        message: prefCheck.message,
       })
     }
 
-    if (typeof destination !== 'string' || !destination.trim() || destination.trim().length > 100) {
+    const destCheck = validateDestinationInput(destination)
+    if (!destCheck.ok) {
       return res.status(400).json({
         success: false,
-        message: 'Destinasi perjalanan tidak valid.',
+        message: destCheck.message,
       })
     }
+
+    const userDataBlock = wrapUserData({
+      destination: destCheck.value,
+      specificPreferences: prefCheck.value,
+      currentItineraryDays: itinCheck.days,
+    })
 
     const prompt = `
-Kamu adalah AI perencana perjalanan TripMate.
 TUGAS: Personalisasi itinerary berikut agar lebih sesuai dengan preferensi spesifik pengguna.
-DESTINASI: ${destination.trim()}
-PREFERENSI SPESIFIK: ${specificPreferences.trim()}
-ITINERARY SAAT INI:
-${JSON.stringify(sourceDays, null, 2)}
+
+${userDataBlock}
 
 ATURAN:
 1. Gunakan bahasa Indonesia yang natural.
-2. Pertahankan jumlah hari (${sourceDays.length} hari), tanggal, dan nomor hari.
-3. Sesuaikan aktivitas agar mencerminkan preferensi spesifik pengguna.
+2. Pertahankan jumlah hari (${itinCheck.days.length} hari), tanggal, dan nomor hari.
+3. Sesuaikan aktivitas agar mencerminkan preferensi spesifik perjalanan pengguna.
 4. Balas hanya dengan JSON valid tanpa Markdown.
 
 FORMAT:
@@ -322,7 +327,7 @@ FORMAT:
     const response = await callGeminiWithFallback(prompt)
     const result = parseGeminiJson(response.text || '')
 
-    if (!Array.isArray(result.days) || result.days.length !== sourceDays.length) {
+    if (!Array.isArray(result.days) || result.days.length !== itinCheck.days.length) {
       return res.status(502).json({
         success: false,
         message: 'AI menghasilkan itinerary yang tidak sesuai. Silakan coba lagi.',
@@ -335,15 +340,10 @@ FORMAT:
       itinerary: { days: mapNormalizedDays(result.days) },
     })
   } catch (error) {
-    console.error('Gagal mempersonalisasi itinerary:', error.message)
-    return res.status(500).json({
-      success: false,
-      message: 'Gagal mempersonalisasi itinerary.',
-    })
+    return handleAiRouteError(res, error, 'Gagal mempersonalisasi itinerary.')
   }
 })
 
-// UC-018: Mendapatkan Rekomendasi Aktivitas
 // [FITUR PREMIUM 3 / UC-018] Rekomendasi aktivitas tambahan sesuai destinasi
 // Dipanggil dari tombol "Rekomendasi Aktivitas" di src/views/ItineraryView.vue
 router.post('/recommend-activities', async (req, res) => {
@@ -351,26 +351,43 @@ router.post('/recommend-activities', async (req, res) => {
     const { itinerary, preferences, destination } = req.body || {}
     const sourceDays = Array.isArray(itinerary) ? itinerary : itinerary?.days
 
-    if (!Array.isArray(sourceDays) || sourceDays.length === 0) {
+    const itinCheck = sanitizeItineraryDaysForAi(sourceDays, 30)
+    if (!itinCheck.ok) {
       return res.status(400).json({
         success: false,
-        message: 'Itinerary wajib tersedia untuk mendapatkan rekomendasi aktivitas.',
+        message: itinCheck.message || 'Itinerary wajib tersedia untuk mendapatkan rekomendasi aktivitas.',
       })
     }
 
-    if (typeof destination !== 'string' || !destination.trim()) {
+    const destCheck = validateDestinationInput(destination)
+    if (!destCheck.ok) {
       return res.status(400).json({
         success: false,
-        message: 'Destinasi perjalanan tidak valid.',
+        message: destCheck.message,
       })
     }
+
+    const prefCheck = validateOptionalPreferenceInput(preferences, {
+      fieldName: 'Preferensi',
+      maxLength: 300,
+    })
+    if (!prefCheck.ok) {
+      return res.status(400).json({
+        success: false,
+        message: prefCheck.message,
+      })
+    }
+
+    const userDataBlock = wrapUserData({
+      destination: destCheck.value,
+      preferences: prefCheck.value || 'Wisata dan pengalaman lokal',
+      currentItineraryDays: itinCheck.days,
+    })
 
     const prompt = `
-Kamu adalah AI perencana perjalanan TripMate.
-TUGAS: Berikan 5 rekomendasi aktivitas tambahan yang menarik di ${destination.trim()} berdasarkan preferensi pengguna dan itinerary yang ada.
-PREFERENSI: ${typeof preferences === 'string' && preferences.trim() ? preferences.trim() : 'Wisata dan pengalaman lokal'}
-ITINERARY:
-${JSON.stringify(sourceDays, null, 2)}
+TUGAS: Berikan 5 rekomendasi aktivitas wisata tambahan yang menarik dan relevan berdasarkan data perjalanan berikut.
+
+${userDataBlock}
 
 Balas hanya dengan JSON valid tanpa Markdown:
 {
@@ -388,8 +405,9 @@ Balas hanya dengan JSON valid tanpa Markdown:
 
     const response = await callGeminiWithFallback(prompt)
     const result = parseGeminiJson(response.text || '')
+    const recommendations = normalizeRecommendationItems(result.recommendations, 'activity')
 
-    if (!Array.isArray(result.recommendations)) {
+    if (recommendations.length === 0) {
       return res.status(502).json({
         success: false,
         message: 'AI tidak mengembalikan rekomendasi aktivitas yang valid.',
@@ -398,18 +416,13 @@ Balas hanya dengan JSON valid tanpa Markdown:
 
     return res.json({
       success: true,
-      recommendations: result.recommendations.slice(0, 8),
+      recommendations,
     })
   } catch (error) {
-    console.error('Gagal mendapatkan rekomendasi aktivitas:', error.message)
-    return res.status(500).json({
-      success: false,
-      message: 'Gagal mendapatkan rekomendasi aktivitas.',
-    })
+    return handleAiRouteError(res, error, 'Gagal mendapatkan rekomendasi aktivitas.')
   }
 })
 
-// UC-019: Mendapatkan Rekomendasi Tempat Makan / Kegiatan di sekitar Rencana Perjalanan
 // [FITUR PREMIUM 4 / UC-019] Rekomendasi tempat makan & kegiatan sekitar
 // Dipanggil dari tombol "Rekomendasi Tempat Makan/Kegiatan" di src/views/ItineraryView.vue
 router.post('/recommend-places', async (req, res) => {
@@ -417,26 +430,45 @@ router.post('/recommend-places', async (req, res) => {
     const { itinerary, preferences, destination } = req.body || {}
     const sourceDays = Array.isArray(itinerary) ? itinerary : itinerary?.days
 
-    if (!Array.isArray(sourceDays) || sourceDays.length === 0) {
+    const itinCheck = sanitizeItineraryDaysForAi(sourceDays, 30)
+    if (!itinCheck.ok) {
       return res.status(400).json({
         success: false,
-        message: 'Itinerary wajib tersedia untuk mendapatkan rekomendasi tempat makan/kegiatan.',
+        message:
+          itinCheck.message ||
+          'Itinerary wajib tersedia untuk mendapatkan rekomendasi tempat makan/kegiatan.',
       })
     }
 
-    if (typeof destination !== 'string' || !destination.trim()) {
+    const destCheck = validateDestinationInput(destination)
+    if (!destCheck.ok) {
       return res.status(400).json({
         success: false,
-        message: 'Destinasi perjalanan tidak valid.',
+        message: destCheck.message,
       })
     }
+
+    const prefCheck = validateOptionalPreferenceInput(preferences, {
+      fieldName: 'Preferensi',
+      maxLength: 300,
+    })
+    if (!prefCheck.ok) {
+      return res.status(400).json({
+        success: false,
+        message: prefCheck.message,
+      })
+    }
+
+    const userDataBlock = wrapUserData({
+      destination: destCheck.value,
+      preferences: prefCheck.value || 'Kuliner lokal dan kegiatan santai',
+      currentItineraryDays: itinCheck.days,
+    })
 
     const prompt = `
-Kamu adalah AI perencana perjalanan TripMate.
-TUGAS: Berikan 5 rekomendasi tempat makan atau kegiatan di sekitar lokasi-lokasi pada itinerary di ${destination.trim()}.
-PREFERENSI: ${typeof preferences === 'string' && preferences.trim() ? preferences.trim() : 'Kuliner lokal dan kegiatan santai'}
-ITINERARY:
-${JSON.stringify(sourceDays, null, 2)}
+TUGAS: Berikan 5 rekomendasi tempat makan atau kegiatan menarik di sekitar lokasi-lokasi pada itinerary pengguna.
+
+${userDataBlock}
 
 Balas hanya dengan JSON valid tanpa Markdown:
 {
@@ -454,8 +486,9 @@ Balas hanya dengan JSON valid tanpa Markdown:
 
     const response = await callGeminiWithFallback(prompt)
     const result = parseGeminiJson(response.text || '')
+    const places = normalizeRecommendationItems(result.places, 'place')
 
-    if (!Array.isArray(result.places)) {
+    if (places.length === 0) {
       return res.status(502).json({
         success: false,
         message: 'AI tidak mengembalikan rekomendasi tempat yang valid.',
@@ -464,18 +497,13 @@ Balas hanya dengan JSON valid tanpa Markdown:
 
     return res.json({
       success: true,
-      places: result.places.slice(0, 8),
+      places,
     })
   } catch (error) {
-    console.error('Gagal mendapatkan rekomendasi tempat:', error.message)
-    return res.status(500).json({
-      success: false,
-      message: 'Gagal mendapatkan rekomendasi tempat makan atau kegiatan.',
-    })
+    return handleAiRouteError(res, error, 'Gagal mendapatkan rekomendasi tempat makan atau kegiatan.')
   }
 })
 
-// UC-021: Melihat Alternatif Rencana Perjalanan
 // [FITUR PREMIUM 5 / UC-021] Membuat alternatif variasi tema/urutan itinerary
 // Dipanggil dari tombol "Alternatif Itinerary" di src/views/ItineraryView.vue
 router.post('/alternatives', async (req, res) => {
@@ -483,29 +511,48 @@ router.post('/alternatives', async (req, res) => {
     const { itinerary, preferences, destination } = req.body || {}
     const sourceDays = Array.isArray(itinerary) ? itinerary : itinerary?.days
 
-    if (!Array.isArray(sourceDays) || sourceDays.length === 0) {
+    const itinCheck = sanitizeItineraryDaysForAi(sourceDays, 30)
+    if (!itinCheck.ok) {
       return res.status(400).json({
         success: false,
-        message: 'Itinerary wajib tersedia untuk membuat alternatif rencana perjalanan.',
+        message:
+          itinCheck.message ||
+          'Itinerary wajib tersedia untuk membuat alternatif rencana perjalanan.',
       })
     }
 
-    if (typeof destination !== 'string' || !destination.trim()) {
+    const destCheck = validateDestinationInput(destination)
+    if (!destCheck.ok) {
       return res.status(400).json({
         success: false,
-        message: 'Destinasi perjalanan tidak valid.',
+        message: destCheck.message,
       })
     }
+
+    const prefCheck = validateOptionalPreferenceInput(preferences, {
+      fieldName: 'Preferensi',
+      maxLength: 300,
+    })
+    if (!prefCheck.ok) {
+      return res.status(400).json({
+        success: false,
+        message: prefCheck.message,
+      })
+    }
+
+    const userDataBlock = wrapUserData({
+      destination: destCheck.value,
+      preferences: prefCheck.value || 'Bervariasi dan berkesan',
+      currentItineraryDays: itinCheck.days,
+    })
 
     const prompt = `
-Kamu adalah AI perencana perjalanan TripMate.
-TUGAS: Buat 1 alternatif rencana perjalanan dengan gaya/rute berbeda dari itinerary saat ini untuk destinasi ${destination.trim()}.
-PREFERENSI: ${typeof preferences === 'string' && preferences.trim() ? preferences.trim() : 'Bervariasi dan berkesan'}
-ITINERARY SAAT INI:
-${JSON.stringify(sourceDays, null, 2)}
+TUGAS: Buat 1 alternatif rencana perjalanan dengan gaya/rute berbeda dari itinerary saat ini untuk destinasi pengguna.
+
+${userDataBlock}
 
 ATURAN:
-1. Pertahankan jumlah hari (${sourceDays.length} hari), tanggal, dan nomor hari.
+1. Pertahankan jumlah hari (${itinCheck.days.length} hari), tanggal, dan nomor hari.
 2. Berikan aktivitas dan urutan yang berbeda sebagai alternatif menarik.
 3. Balas hanya dengan JSON valid tanpa Markdown.
 
@@ -529,7 +576,7 @@ FORMAT:
     const response = await callGeminiWithFallback(prompt)
     const result = parseGeminiJson(response.text || '')
 
-    if (!Array.isArray(result.days) || result.days.length !== sourceDays.length) {
+    if (!Array.isArray(result.days) || result.days.length !== itinCheck.days.length) {
       return res.status(502).json({
         success: false,
         message: 'AI menghasilkan alternatif itinerary yang tidak sesuai. Silakan coba lagi.',
@@ -538,15 +585,11 @@ FORMAT:
 
     return res.json({
       success: true,
-      theme: String(result.theme || 'Alternatif Rencana Perjalanan'),
+      theme: String(result.theme || 'Alternatif Rencana Perjalanan').slice(0, 120),
       itinerary: { days: mapNormalizedDays(result.days) },
     })
   } catch (error) {
-    console.error('Gagal membuat alternatif itinerary:', error.message)
-    return res.status(500).json({
-      success: false,
-      message: 'Gagal membuat alternatif rencana perjalanan.',
-    })
+    return handleAiRouteError(res, error, 'Gagal membuat alternatif rencana perjalanan.')
   }
 })
 
