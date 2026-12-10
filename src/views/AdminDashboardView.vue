@@ -246,7 +246,7 @@ onMounted(() => {
       <!-- DASHBOARD CONTENT -->
       <section class="overflow-hidden rounded-2xl bg-white shadow-sm">
         <!-- NAVIGASI TAB -->
-        <nav class="flex flex-wrap gap-2 border-b border-slate-100 p-4">
+        <nav class="grid grid-cols-2 gap-2 border-b border-slate-100 p-4 sm:flex sm:flex-wrap">
           <!-- OVERVIEW -->
           <button
             @click="activeTab = 'overview'"
@@ -303,7 +303,7 @@ onMounted(() => {
           <button
             @click="loadDashboard"
             :disabled="loading"
-            class="ml-auto rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-[#347bd0] hover:bg-blue-100 disabled:opacity-50"
+            class="col-span-2 rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-[#347bd0] hover:bg-blue-100 disabled:opacity-50 sm:ml-auto"
           >
             {{ loading ? 'Memuat...' : '↻ Refresh' }}
           </button>

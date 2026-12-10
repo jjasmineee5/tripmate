@@ -127,22 +127,31 @@ onUnmounted(() => {
     <!-- NAVBAR ADMIN -->
     <header v-if="isAdminArea" class="sticky top-0 z-50 w-full bg-[#f5f9ff] shadow-sm">
       <nav
-        class="mx-auto flex min-h-[80px] w-full max-w-[1440px] items-center justify-between gap-4 px-5 lg:px-8"
+        class="mx-auto flex min-h-[68px] w-full max-w-[1440px] items-center justify-between gap-3 px-4 sm:min-h-[80px] sm:px-5 lg:px-8"
       >
         <!-- Logo Admin -->
-        <RouterLink to="/admin/dashboard" aria-label="Dashboard Admin" class="shrink-0">
-          <img :src="tripmateLogo" alt="TripMate" class="h-[75px] w-[222px] object-contain" />
+        <RouterLink to="/admin/dashboard" aria-label="Dashboard Admin" class="flex shrink-0 items-center gap-2">
+          <img
+            :src="tripmateLogo"
+            alt="TripMate"
+            class="h-11 w-auto object-contain sm:h-[64px] lg:h-[75px]"
+          />
+          <span
+            class="rounded-full bg-blue-100 px-2.5 py-1 text-[10px] font-bold tracking-wider text-[#347bd0] md:hidden"
+          >
+            ADMIN
+          </span>
         </RouterLink>
 
-        <!-- Identitas Admin -->
-        <div class="flex items-center gap-3 sm:gap-4">
+        <!-- Identitas Admin (Desktop / Tablet) -->
+        <div class="hidden items-center gap-3 md:flex lg:gap-4">
           <span
             class="rounded-full bg-blue-100 px-3 py-1.5 text-xs font-bold tracking-wider text-[#347bd0]"
           >
             ADMIN
           </span>
 
-          <span class="max-w-[150px] truncate text-sm font-semibold text-[#263951] sm:max-w-none">
+          <span class="max-w-[160px] truncate text-sm font-semibold text-[#263951] lg:max-w-none">
             Hai, {{ currentUser?.name || 'Admin' }}
           </span>
 
@@ -161,7 +170,51 @@ onUnmounted(() => {
             Keluar
           </button>
         </div>
+
+        <!-- Tombol Menu Mobile Admin -->
+        <button
+          type="button"
+          class="flex h-10 w-10 items-center justify-center rounded-xl border border-blue-200 bg-white text-[#263951] md:hidden"
+          :aria-expanded="menuOpen"
+          aria-label="Menu Admin"
+          @click="menuOpen = !menuOpen"
+        >
+          {{ menuOpen ? '✕' : '☰' }}
+        </button>
       </nav>
+
+      <!-- Dropdown Mobile Admin -->
+      <div
+        v-if="menuOpen"
+        class="border-t border-blue-100 bg-white px-4 py-4 shadow-md md:hidden"
+      >
+        <p class="mb-3 text-sm font-semibold text-[#263951]">
+          Hai, {{ currentUser?.name || 'Admin' }}
+        </p>
+        <div class="flex flex-col gap-2.5">
+          <RouterLink
+            to="/admin/dashboard"
+            class="rounded-xl bg-blue-50 px-4 py-2.5 text-center text-sm font-semibold text-[#347bd0]"
+            @click="menuOpen = false"
+          >
+            Dashboard Admin
+          </RouterLink>
+          <RouterLink
+            to="/profile"
+            class="rounded-xl border border-[#347bd0] px-4 py-2.5 text-center text-sm font-semibold text-[#347bd0]"
+            @click="menuOpen = false"
+          >
+            Profil Saya
+          </RouterLink>
+          <button
+            type="button"
+            class="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-600"
+            @click="logout"
+          >
+            Keluar
+          </button>
+        </div>
+      </div>
     </header>
 
     <!-- NAVBAR PENGGUNA -->
