@@ -32,8 +32,10 @@ const INJECTION_PATTERNS = [
 
 const OFF_TOPIC_PATTERNS = [
   /\b(buatkan|buat|tulis|tuliskan|write|generate)\s+(saya\s+|aku\s+)?(kode|code|script|program|algoritma|query\s+sql|html|css|python|javascript|java|c\+\+|php|puisi|cerpen|novel|esai|essay|makalah|skripsi|surat\s+lamaran|resep)\b/i,
-  /\b(kerjakan|jawab|jawabkan|selesaikan|hitung|hitungkan)\s+(tugas|pr|soal(\s+(matematika|fisika|kimia|biologi|ujian|skripsi))?|persamaan|integral|turunan)\b/i,
+  /\b(kerjakan|jawab|jawabkan|selesaikan|hitung|hitungkan)\s+(tugas|pr|soal(\s+(matematika|fisika|kimia|biologi|ujian|skripsi))?|persamaan|integral|turunan|\d+)\b/i,
   /\bsoal\s+(matematika|fisika|kimia|biologi|ujian|cpns|utbk|skripsi)\b/i,
+  /\b(berapa(kah)?\s+(hasil\s+|nilai\s+)?\d+|\d+\s*([+*×÷^=]|x)\s*\d+)\b/i,
+  /\b(siapa\s+(presiden|menteri|penemu|pencipta)|jelaskan\s+(teori|rumus|fotosintesis|algoritma)|terjemahkan\s+kalimat)\b/i,
   /\b(resep\s+(masakan|makanan|kue|minuman|nasi|ayam|soto|bakso|rendang)|cara\s+memasak)\b/i,
   /\b(cara\s+membuat\s+(bom|senjata|narkoba|virus|malware)|sql\s+injection|xss\s+payload|hack\s+akun)\b/i,
   /\b(prediksi\s+(saham|crypto|kripto|togel|slot)|judi\s+online)\b/i,
@@ -124,6 +126,13 @@ function validateOptionalPreferenceInput(rawText, { fieldName = 'Preferensi', ma
   }
 
   const clean = sanitizeTextInput(trimmed, maxLength)
+  if (clean && !/[a-zA-Z\u00C0-\u024F]/.test(clean)) {
+    return {
+      ok: false,
+      message: `${fieldName} harus berisi teks preferensi perjalanan yang valid.`,
+    }
+  }
+
   const check = detectUnsafeAiInput(clean)
   if (check.unsafe) {
     return {
