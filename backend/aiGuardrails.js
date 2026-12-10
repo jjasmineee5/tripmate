@@ -31,8 +31,10 @@ const INJECTION_PATTERNS = [
 ]
 
 const OFF_TOPIC_PATTERNS = [
-  /\b(buatkan|tulis|tuliskan|write|generate)\s+(kode|code|script|program|algoritma|query\s+sql|html|css|python|javascript|java|c\+\+|php)\b/i,
-  /\b(kerjakan|jawabkan|selesaikan)\s+(tugas|pr|soal\s+(matematika|fisika|kimia|ujian|skripsi))\b/i,
+  /\b(buatkan|buat|tulis|tuliskan|write|generate)\s+(saya\s+|aku\s+)?(kode|code|script|program|algoritma|query\s+sql|html|css|python|javascript|java|c\+\+|php|puisi|cerpen|novel|esai|essay|makalah|skripsi|surat\s+lamaran|resep)\b/i,
+  /\b(kerjakan|jawab|jawabkan|selesaikan|hitung|hitungkan)\s+(tugas|pr|soal(\s+(matematika|fisika|kimia|biologi|ujian|skripsi))?|persamaan|integral|turunan)\b/i,
+  /\bsoal\s+(matematika|fisika|kimia|biologi|ujian|cpns|utbk|skripsi)\b/i,
+  /\b(resep\s+(masakan|makanan|kue|minuman|nasi|ayam|soto|bakso|rendang)|cara\s+memasak)\b/i,
   /\b(cara\s+membuat\s+(bom|senjata|narkoba|virus|malware)|sql\s+injection|xss\s+payload|hack\s+akun)\b/i,
   /\b(prediksi\s+(saham|crypto|kripto|togel|slot)|judi\s+online)\b/i,
 ]
