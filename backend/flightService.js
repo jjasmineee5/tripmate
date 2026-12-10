@@ -228,7 +228,7 @@ async function searchFlights({ origin, destination, departureDate, passengers = 
       err.statusCode = 429
       throw err
     }
-    if (/haven't returned any results|no results/i.test(msg)) {
+    if (/hasn't returned any results|haven't returned any results|no results/i.test(msg)) {
       return { provider: 'SerpApi Google Flights', flights: [] }
     }
     const err = new Error(msg)
