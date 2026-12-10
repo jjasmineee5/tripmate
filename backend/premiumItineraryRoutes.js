@@ -20,6 +20,7 @@ const {
   validateOptionalPreferenceInput,
   sanitizeItineraryDaysForAi,
   wrapUserData,
+  extractAiRejection,
 } = require('./aiGuardrails')
 
 const router = express.Router()
@@ -238,6 +239,11 @@ FORMAT:
     const response = await callGeminiWithFallback(prompt)
     const result = parseGeminiJson(response.text || '')
 
+    const rejection = extractAiRejection(result)
+    if (rejection) {
+      return res.status(400).json({ success: false, message: rejection })
+    }
+
     if (!Array.isArray(result.days) || result.days.length !== itinCheck.days.length) {
       return res.status(502).json({
         success: false,
@@ -327,6 +333,11 @@ FORMAT:
     const response = await callGeminiWithFallback(prompt)
     const result = parseGeminiJson(response.text || '')
 
+    const rejection = extractAiRejection(result)
+    if (rejection) {
+      return res.status(400).json({ success: false, message: rejection })
+    }
+
     if (!Array.isArray(result.days) || result.days.length !== itinCheck.days.length) {
       return res.status(502).json({
         success: false,
@@ -405,6 +416,12 @@ Balas hanya dengan JSON valid tanpa Markdown:
 
     const response = await callGeminiWithFallback(prompt)
     const result = parseGeminiJson(response.text || '')
+
+    const rejection = extractAiRejection(result)
+    if (rejection) {
+      return res.status(400).json({ success: false, message: rejection })
+    }
+
     const recommendations = normalizeRecommendationItems(result.recommendations, 'activity')
 
     if (recommendations.length === 0) {
@@ -486,6 +503,12 @@ Balas hanya dengan JSON valid tanpa Markdown:
 
     const response = await callGeminiWithFallback(prompt)
     const result = parseGeminiJson(response.text || '')
+
+    const rejection = extractAiRejection(result)
+    if (rejection) {
+      return res.status(400).json({ success: false, message: rejection })
+    }
+
     const places = normalizeRecommendationItems(result.places, 'place')
 
     if (places.length === 0) {
@@ -575,6 +598,11 @@ FORMAT:
 
     const response = await callGeminiWithFallback(prompt)
     const result = parseGeminiJson(response.text || '')
+
+    const rejection = extractAiRejection(result)
+    if (rejection) {
+      return res.status(400).json({ success: false, message: rejection })
+    }
 
     if (!Array.isArray(result.days) || result.days.length !== itinCheck.days.length) {
       return res.status(502).json({

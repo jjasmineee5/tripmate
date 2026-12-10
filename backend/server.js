@@ -18,6 +18,7 @@ const {
   validateOptionalPreferenceInput,
   sanitizeItineraryDaysForAi,
   wrapUserData,
+  extractAiRejection,
 } = require('./aiGuardrails')
 const cors = require('cors')
 require('dotenv').config()
@@ -562,7 +563,17 @@ FORMAT JSON:
 
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
     const response = await generateItineraryWithRetry(ai, prompt, 3)
-    const days = normalizeDays(parseGeminiJson(response.text || ''))
+    const parsed = parseGeminiJson(response.text || '')
+
+    const rejection = extractAiRejection(parsed)
+    if (rejection) {
+      return res.status(400).json({
+        success: false,
+        message: rejection,
+      })
+    }
+
+    const days = normalizeDays(parsed)
 
     if (days.length !== totalDays) {
       return res.status(502).json({
@@ -722,6 +733,14 @@ FORMAT JSON:
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY })
     const response = await generateItineraryWithRetry(ai, prompt, 3)
     const result = parseGeminiJson(response.text || '')
+
+    const rejection = extractAiRejection(result)
+    if (rejection) {
+      return res.status(400).json({
+        success: false,
+        message: rejection,
+      })
+    }
 
     if (!Array.isArray(result.items)) {
       return res.status(502).json({
