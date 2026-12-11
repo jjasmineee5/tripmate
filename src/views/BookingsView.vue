@@ -1016,7 +1016,7 @@ onMounted(() => {
     <!-- MODAL LANJUTKAN PEMBAYARAN MIDTRANS SANDBOX BERTEMA TRIPMATE -->
     <div
       v-if="showPaymentModal"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-[#1d2e42]/65 p-4 backdrop-blur-sm"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-[#1d2e42]/70 p-4"
     >
       <div
         class="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl bg-[#f5f9ff] shadow-2xl"

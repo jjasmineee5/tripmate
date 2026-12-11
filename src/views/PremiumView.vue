@@ -1541,8 +1541,7 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(29, 46, 66, 0.65);
-  backdrop-filter: blur(4px);
+  background: rgba(29, 46, 66, 0.72);
 }
 
 .snap-modal-card {
