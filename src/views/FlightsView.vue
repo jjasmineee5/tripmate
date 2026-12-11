@@ -7,7 +7,7 @@
 -->
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 
 const route = useRoute()
 const router = useRouter()
@@ -436,6 +436,104 @@ function changeOutbound() {
   stage.value = 'outbound'
   selectedOutbound.value = null
 }
+
+// Simpan draft input & hasil pencarian di sessionStorage agar aman saat refresh,
+// dan otomatis dibersihkan saat pengguna berpindah ke halaman lain
+const FLIGHTS_DRAFT_KEY = 'tripmate-draft-flights'
+
+try {
+  const savedDraft = JSON.parse(sessionStorage.getItem(FLIGHTS_DRAFT_KEY) || 'null')
+  if (savedDraft && typeof savedDraft === 'object') {
+    const hasQuery = Boolean(route.query.origin || route.query.destination || route.query.departureDate)
+    const queryMatchesDraft =
+      !hasQuery ||
+      (String(route.query.origin || '') === String(savedDraft.origin || '') &&
+        String(route.query.destination || '') === String(savedDraft.destination || '') &&
+        String(route.query.departureDate || '') === String(savedDraft.departureDate || ''))
+
+    if (queryMatchesDraft) {
+      if (typeof savedDraft.origin === 'string') origin.value = savedDraft.origin
+      if (typeof savedDraft.destination === 'string') destination.value = savedDraft.destination
+      if (typeof savedDraft.departureDate === 'string') departureDate.value = savedDraft.departureDate
+      if (typeof savedDraft.returnDate === 'string') returnDate.value = savedDraft.returnDate
+      if (Number.isInteger(savedDraft.passengers) && savedDraft.passengers >= 1) {
+        passengers.value = savedDraft.passengers
+      }
+      if (Array.isArray(savedDraft.outboundResults)) outboundResults.value = savedDraft.outboundResults
+      if (Array.isArray(savedDraft.returnResults)) returnResults.value = savedDraft.returnResults
+      if (Array.isArray(savedDraft.fetchedCabins)) fetchedCabins.value = new Set(savedDraft.fetchedCabins)
+      if (typeof savedDraft.searched === 'boolean') searched.value = savedDraft.searched
+      if (savedDraft.stage === 'outbound' || savedDraft.stage === 'return') stage.value = savedDraft.stage
+      if (savedDraft.selectedOutbound) selectedOutbound.value = savedDraft.selectedOutbound
+      if (typeof savedDraft.selectedAirline === 'string') selectedAirline.value = savedDraft.selectedAirline
+      if (typeof savedDraft.selectedClass === 'string') selectedClass.value = savedDraft.selectedClass
+      if (savedDraft.appliedMinPrice !== undefined) {
+        minPrice.value = savedDraft.appliedMinPrice
+        appliedMinPrice.value = savedDraft.appliedMinPrice
+      }
+      if (savedDraft.appliedMaxPrice !== undefined) {
+        maxPrice.value = savedDraft.appliedMaxPrice
+        appliedMaxPrice.value = savedDraft.appliedMaxPrice
+      }
+    }
+  }
+} catch {
+  // Abaikan jika sessionStorage tidak tersedia
+}
+
+watch(
+  [
+    origin,
+    destination,
+    departureDate,
+    returnDate,
+    passengers,
+    outboundResults,
+    returnResults,
+    searched,
+    stage,
+    selectedOutbound,
+    selectedAirline,
+    appliedMinPrice,
+    appliedMaxPrice,
+    selectedClass,
+  ],
+  () => {
+    try {
+      sessionStorage.setItem(
+        FLIGHTS_DRAFT_KEY,
+        JSON.stringify({
+          origin: origin.value,
+          destination: destination.value,
+          departureDate: departureDate.value,
+          returnDate: returnDate.value,
+          passengers: passengers.value,
+          outboundResults: outboundResults.value,
+          returnResults: returnResults.value,
+          fetchedCabins: Array.from(fetchedCabins.value),
+          searched: searched.value,
+          stage: stage.value,
+          selectedOutbound: selectedOutbound.value,
+          selectedAirline: selectedAirline.value,
+          appliedMinPrice: appliedMinPrice.value,
+          appliedMaxPrice: appliedMaxPrice.value,
+          selectedClass: selectedClass.value,
+        }),
+      )
+    } catch {
+      // Abaikan error penyimpanan
+    }
+  },
+  { deep: true },
+)
+
+onBeforeRouteLeave(() => {
+  try {
+    sessionStorage.removeItem(FLIGHTS_DRAFT_KEY)
+  } catch {
+    // Abaikan error penghapusan
+  }
+})
 </script>
 
 <template>

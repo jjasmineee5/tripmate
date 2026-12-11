@@ -7,8 +7,8 @@
   ============================================================================
 -->
 <script setup>
-import { computed, ref, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
+import { useRouter, onBeforeRouteLeave } from 'vue-router'
 import heroImage from '../assets/images/hero beranda.png'
 
 const router = useRouter()
@@ -20,6 +20,46 @@ const origin = ref('')
 const destination = ref('')
 const departureDate = ref('')
 const passengers = ref(null)
+
+// Simpan draft pencarian tiket di sessionStorage agar tidak hilang saat refresh,
+// dan otomatis dihapus ketika pengguna berpindah ke halaman lain
+const HOME_SEARCH_DRAFT_KEY = 'tripmate-draft-home-search'
+
+try {
+  const savedDraft = JSON.parse(sessionStorage.getItem(HOME_SEARCH_DRAFT_KEY) || 'null')
+  if (savedDraft && typeof savedDraft === 'object') {
+    if (typeof savedDraft.origin === 'string') origin.value = savedDraft.origin
+    if (typeof savedDraft.destination === 'string') destination.value = savedDraft.destination
+    if (typeof savedDraft.departureDate === 'string') departureDate.value = savedDraft.departureDate
+    if (savedDraft.passengers !== undefined) passengers.value = savedDraft.passengers
+  }
+} catch {
+  // Abaikan jika sessionStorage tidak tersedia
+}
+
+watch([origin, destination, departureDate, passengers], () => {
+  try {
+    sessionStorage.setItem(
+      HOME_SEARCH_DRAFT_KEY,
+      JSON.stringify({
+        origin: origin.value,
+        destination: destination.value,
+        departureDate: departureDate.value,
+        passengers: passengers.value,
+      }),
+    )
+  } catch {
+    // Abaikan error penyimpanan
+  }
+})
+
+onBeforeRouteLeave(() => {
+  try {
+    sessionStorage.removeItem(HOME_SEARCH_DRAFT_KEY)
+  } catch {
+    // Abaikan error penghapusan
+  }
+})
 
 // Data pengguna dan riwayat perjalanan
 const currentUser = ref(null)

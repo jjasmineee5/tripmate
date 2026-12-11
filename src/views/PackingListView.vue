@@ -7,7 +7,7 @@
 -->
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
+import { useRouter, useRoute, onBeforeRouteLeave } from 'vue-router'
 
 const router = useRouter()
 const route = useRoute()
@@ -428,6 +428,27 @@ async function initPackingList() {
     loadStandaloneMode()
   }
 
+  // Pulihkan draft sessionStorage jika refresh di halaman yang sama
+  // (draft otomatis dihapus oleh onBeforeRouteLeave saat pindah halaman)
+  if (version === loadVersion) {
+    try {
+      const savedDraft = JSON.parse(sessionStorage.getItem(PACKING_DRAFT_KEY) || 'null')
+      if (savedDraft && savedDraft.routeKey === route.fullPath) {
+        if (typeof savedDraft.destination === 'string') destination.value = savedDraft.destination
+        if (Number.isInteger(savedDraft.duration) && savedDraft.duration >= 1 && savedDraft.duration <= 90) {
+          duration.value = savedDraft.duration
+        }
+        if (allowedTripTypes.includes(savedDraft.tripType)) tripType.value = savedDraft.tripType
+        if (typeof savedDraft.newItem === 'string') newItem.value = savedDraft.newItem
+        if (Array.isArray(savedDraft.items) && savedDraft.items.length > 0) {
+          items.value = savedDraft.items
+        }
+      }
+    } catch {
+      // Abaikan jika sessionStorage tidak tersedia
+    }
+  }
+
   if (version === loadVersion) {
     isHydrating = false
     loaded.value = true
@@ -548,6 +569,39 @@ onMounted(() => {
 
 onUnmounted(() => {
   clearTimeout(saveTimer)
+})
+
+const PACKING_DRAFT_KEY = 'tripmate-draft-packing'
+
+watch(
+  [destination, duration, tripType, newItem, items],
+  () => {
+    if (!loaded.value || isHydrating) return
+    try {
+      sessionStorage.setItem(
+        PACKING_DRAFT_KEY,
+        JSON.stringify({
+          routeKey: route.fullPath,
+          destination: destination.value,
+          duration: Number(duration.value) || 3,
+          tripType: tripType.value,
+          newItem: newItem.value,
+          items: items.value,
+        }),
+      )
+    } catch {
+      // Abaikan error penyimpanan
+    }
+  },
+  { deep: true },
+)
+
+onBeforeRouteLeave(() => {
+  try {
+    sessionStorage.removeItem(PACKING_DRAFT_KEY)
+  } catch {
+    // Abaikan error penghapusan
+  }
 })
 
 watch(

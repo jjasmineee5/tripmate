@@ -7,7 +7,7 @@
 -->
 <script setup>
 import { computed, ref, watch, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 
 const router = useRouter()
 const route = useRoute()
@@ -1071,7 +1071,62 @@ onMounted(async () => {
       // Abaikan jika gagal sinkronisasi awal
     }
   }
-  loadTripFromDatabase()
+  await loadTripFromDatabase()
+
+  // Pulihkan draft sessionStorage (agar form & hasil generate tidak hilang saat refresh)
+  try {
+    const savedDraft = JSON.parse(sessionStorage.getItem(ITINERARY_DRAFT_KEY) || 'null')
+    if (savedDraft && savedDraft.routeKey === route.fullPath) {
+      if (typeof savedDraft.destination === 'string') destination.value = savedDraft.destination
+      if (typeof savedDraft.startDate === 'string') startDate.value = savedDraft.startDate
+      if (typeof savedDraft.endDate === 'string') endDate.value = savedDraft.endDate
+      if (typeof savedDraft.preferences === 'string') preferences.value = savedDraft.preferences
+      if (typeof savedDraft.budget === 'string') budget.value = savedDraft.budget
+      if (Array.isArray(savedDraft.itineraryDays) && savedDraft.itineraryDays.length > 0) {
+        itineraryDays.value = normalizeDays(savedDraft.itineraryDays)
+        selectedDay.value = Math.min(
+          Number(savedDraft.selectedDay) || 0,
+          itineraryDays.value.length - 1,
+        )
+      }
+    }
+  } catch {
+    // Abaikan jika sessionStorage tidak tersedia
+  }
+})
+
+const ITINERARY_DRAFT_KEY = 'tripmate-draft-itinerary'
+
+watch(
+  [destination, startDate, endDate, preferences, budget, itineraryDays, selectedDay],
+  () => {
+    try {
+      sessionStorage.setItem(
+        ITINERARY_DRAFT_KEY,
+        JSON.stringify({
+          routeKey: route.fullPath,
+          destination: destination.value,
+          startDate: startDate.value,
+          endDate: endDate.value,
+          preferences: preferences.value,
+          budget: budget.value,
+          itineraryDays: itineraryDays.value,
+          selectedDay: selectedDay.value,
+        }),
+      )
+    } catch {
+      // Abaikan error penyimpanan
+    }
+  },
+  { deep: true },
+)
+
+onBeforeRouteLeave(() => {
+  try {
+    sessionStorage.removeItem(ITINERARY_DRAFT_KEY)
+  } catch {
+    // Abaikan error penghapusan
+  }
 })
 
 watch(
