@@ -114,8 +114,36 @@ function getBookingItineraryStorageKey(bookingId = getActiveBookingId()) {
 const destination = ref('')
 const startDate = ref('')
 const endDate = ref('')
-const preferences = ref('Wisata, kuliner, dan tempat populer')
+const basicPreferenceOptions = [
+  'Wisata alam',
+  'Kuliner lokal',
+  'Tempat populer',
+  'Budaya & sejarah',
+  'Pantai & santai',
+  'Belanja & oleh-oleh',
+]
+const selectedBasicPreferences = ref(['Wisata alam', 'Kuliner lokal', 'Tempat populer'])
+const preferences = ref(selectedBasicPreferences.value.join(', '))
 const budget = ref('medium')
+
+function toggleBasicPreference(option) {
+  const exists = selectedBasicPreferences.value.includes(option)
+  if (exists) {
+    selectedBasicPreferences.value = selectedBasicPreferences.value.filter((item) => item !== option)
+  } else {
+    selectedBasicPreferences.value = [...selectedBasicPreferences.value, option]
+  }
+  preferences.value = selectedBasicPreferences.value.join(', ')
+}
+
+function syncBasicPreferencesFromString(rawText) {
+  const text = String(rawText || '').toLowerCase()
+  const matched = basicPreferenceOptions.filter((opt) => text.includes(opt.toLowerCase()))
+  if (matched.length > 0) {
+    selectedBasicPreferences.value = matched
+    preferences.value = matched.join(', ')
+  }
+}
 
 const today = (() => {
   const date = new Date()
@@ -1091,7 +1119,9 @@ onMounted(async () => {
       if (typeof savedDraft.destination === 'string') destination.value = savedDraft.destination
       if (typeof savedDraft.startDate === 'string') startDate.value = savedDraft.startDate
       if (typeof savedDraft.endDate === 'string') endDate.value = savedDraft.endDate
-      if (typeof savedDraft.preferences === 'string') preferences.value = savedDraft.preferences
+      if (typeof savedDraft.preferences === 'string') {
+        syncBasicPreferencesFromString(savedDraft.preferences)
+      }
       if (typeof savedDraft.budget === 'string') budget.value = savedDraft.budget
       if (Array.isArray(savedDraft.itineraryDays) && savedDraft.itineraryDays.length > 0) {
         itineraryDays.value = normalizeDays(savedDraft.itineraryDays)
@@ -1321,16 +1351,30 @@ watch(
             </div>
 
             <div>
-              <label for="preferences" class="mb-2 block text-sm font-semibold text-[#263951]">
+              <label class="mb-2 block text-sm font-semibold text-[#263951]">
                 Preferensi perjalanan
               </label>
-              <textarea
-                id="preferences"
-                v-model="preferences"
-                rows="3"
-                placeholder="Contoh: wisata alam, kuliner lokal, museum, dan tempat foto"
-                class="w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-[#347bd0] focus:ring-2 focus:ring-blue-100"
-              />
+              <div class="flex flex-wrap gap-2">
+                <button
+                  v-for="option in basicPreferenceOptions"
+                  :key="option"
+                  type="button"
+                  class="rounded-full border px-3.5 py-1.5 text-xs font-semibold transition"
+                  :class="
+                    selectedBasicPreferences.includes(option)
+                      ? 'border-[#347bd0] bg-[#347bd0] text-white shadow-sm'
+                      : 'border-slate-300 bg-white text-slate-600 hover:border-[#347bd0] hover:text-[#347bd0]'
+                  "
+                  @click="toggleBasicPreference(option)"
+                >
+                  {{ selectedBasicPreferences.includes(option) ? '✓ ' : '' }}{{ option }}
+                </button>
+              </div>
+              <p class="mt-2 text-xs text-slate-500">
+                Pilih kategori umum perjalanan. Ingin personalisasi lebih detail dengan teks bebas?
+                Gunakan fitur <span class="font-semibold text-[#347bd0]">Personalisasi</span> di AI
+                TripMate Premium.
+              </p>
             </div>
 
             <div>
