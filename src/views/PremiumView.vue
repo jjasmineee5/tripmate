@@ -390,6 +390,7 @@
 <script setup>
 import { ref, nextTick, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { ensureMidtransSnap, mountMidtransEmbed, safeHideMidtransSnap } from '../utils/midtransSnap'
 
 const router = useRouter()
 const packages = ref([])
@@ -493,45 +494,7 @@ function getToken() {
 }
 
 async function loadSnapScript() {
-  if (window.snap) return
-
-  if (snapScriptPromise) {
-    return snapScriptPromise
-  }
-
-  let clientKey = import.meta.env.VITE_MIDTRANS_CLIENT_KEY
-
-  if (!clientKey) {
-    try {
-      const configRes = await fetch(`${API_URL}/config`)
-      const configData = await configRes.json()
-      clientKey = configData.clientKey || ''
-    } catch {
-      clientKey = ''
-    }
-  }
-
-  if (!clientKey) {
-    throw new Error('Client Key Midtrans belum dikonfigurasi.')
-  }
-
-  snapScriptPromise = new Promise((resolve, reject) => {
-    const script = document.createElement('script')
-
-    script.src = 'https://app.sandbox.midtrans.com/snap/snap.js'
-    script.setAttribute('data-client-key', clientKey)
-
-    script.onload = () => resolve()
-
-    script.onerror = () => {
-      snapScriptPromise = null
-      reject(new Error('Gagal memuat Midtrans Snap.'))
-    }
-
-    document.head.appendChild(script)
-  })
-
-  return snapScriptPromise
+  return ensureMidtransSnap(API_ORIGIN)
 }
 
 async function fetchPackages() {
@@ -650,18 +613,15 @@ async function openSnapPopup(snapToken, kodeTransaksi, paket) {
   showPaymentModal.value = true
   await nextTick()
 
-  const container = document.getElementById('premium-snap-container')
-  if (container) {
-    container.innerHTML = ''
-  }
-
-  const embedFn = typeof window.snap.embed === 'function' ? window.snap.embed : window.snap.pay
-  embedFn(snapToken, {
-    embedId: 'premium-snap-container',
-    onSuccess: async function () {
-      try {
-        const paid = await syncPremiumOrder(kodeTransaksi, namaPaket)
-        showPaymentModal.value = false
+  await mountMidtransEmbed({
+    containerId: 'premium-snap-container',
+    snapToken,
+    callbacks: {
+      onSuccess: async function () {
+        try {
+          const paid = await syncPremiumOrder(kodeTransaksi, namaPaket)
+          safeHideMidtransSnap()
+          showPaymentModal.value = false
         if (!paid) {
           paymentNotice.value = {
             type: 'pending',
@@ -708,6 +668,7 @@ async function openSnapPopup(snapToken, kodeTransaksi, paket) {
     },
 
     onClose: function () {
+      safeHideMidtransSnap()
       showPaymentModal.value = false
       if (!paymentNotice.value || paymentNotice.value.type !== 'success') {
         paymentNotice.value = {
@@ -722,10 +683,12 @@ async function openSnapPopup(snapToken, kodeTransaksi, paket) {
       }
       loadingPackage.value = null
     },
+    },
   })
 }
 
 function closePaymentModal() {
+  safeHideMidtransSnap()
   showPaymentModal.value = false
   loadingPackage.value = null
   if (activePaymentInfo.value && (!paymentNotice.value || paymentNotice.value.type !== 'success')) {

@@ -9,6 +9,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ensureMidtransSnap, mountMidtransEmbed, safeHideMidtransSnap } from '../utils/midtransSnap'
 
 const router = useRouter()
 const API_ORIGIN = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/+$/, '')
@@ -349,33 +350,7 @@ function goToPackingListFromBooking(booking) {
 }
 
 async function loadSnapScript() {
-  if (window.snap) return
-  if (snapScriptPromise) return snapScriptPromise
-
-  let clientKey = import.meta.env.VITE_MIDTRANS_CLIENT_KEY
-  if (!clientKey) {
-    const cfgRes = await fetch(`${API_ORIGIN}/api/premium/config`)
-    const cfgData = await cfgRes.json()
-    clientKey = cfgData.clientKey || ''
-  }
-
-  if (!clientKey) {
-    throw new Error('Client Key Midtrans Sandbox belum dikonfigurasi.')
-  }
-
-  snapScriptPromise = new Promise((resolve, reject) => {
-    const script = document.createElement('script')
-    script.src = 'https://app.sandbox.midtrans.com/snap/snap.js'
-    script.setAttribute('data-client-key', clientKey)
-    script.onload = () => resolve()
-    script.onerror = () => {
-      snapScriptPromise = null
-      reject(new Error('Gagal memuat Midtrans Snap.'))
-    }
-    document.head.appendChild(script)
-  })
-
-  return snapScriptPromise
+  return ensureMidtransSnap(API_ORIGIN)
 }
 
 async function syncBookingStatus(kodePemesanan) {
@@ -482,35 +457,37 @@ async function resumeBookingPayment(booking) {
     showPaymentModal.value = true
     await nextTick()
 
-    const container = document.getElementById('history-snap-container')
-    if (container) container.innerHTML = ''
-
-    const embedFn = typeof window.snap.embed === 'function' ? window.snap.embed : window.snap.pay
-    embedFn(data.snap_token, {
-      embedId: 'history-snap-container',
-      onSuccess: async () => {
-        await checkActivePaymentStatus(data.kode_pemesanan)
-      },
-      onPending: () => {
-        paymentNotice.value = {
-          type: 'pending',
-          orderId: data.kode_pemesanan,
-          title: 'Menunggu Pembayaran Sandbox',
-          message:
-            'Selesaikan pembayaran QRIS / Virtual Account di Simulator Sandbox Midtrans lalu klik "Cek Status Pembayaran".',
-        }
-      },
-      onError: () => {
-        showPaymentModal.value = false
-        paymentNotice.value = {
-          type: 'error',
-          orderId: data.kode_pemesanan,
-          title: 'Pembayaran Gagal',
-          message: 'Pembayaran Midtrans Sandbox gagal diproses. Kamu bisa mencoba lagi kapan saja.',
-        }
-      },
-      onClose: () => {
-        showPaymentModal.value = false
+    await mountMidtransEmbed({
+      containerId: 'history-snap-container',
+      snapToken: data.snap_token,
+      callbacks: {
+        onSuccess: async () => {
+          safeHideMidtransSnap()
+          await checkActivePaymentStatus(data.kode_pemesanan)
+        },
+        onPending: () => {
+          paymentNotice.value = {
+            type: 'pending',
+            orderId: data.kode_pemesanan,
+            title: 'Menunggu Pembayaran Sandbox',
+            message:
+              'Selesaikan pembayaran QRIS / Virtual Account di Simulator Sandbox Midtrans lalu klik "Cek Status Pembayaran".',
+          }
+        },
+        onError: () => {
+          safeHideMidtransSnap()
+          showPaymentModal.value = false
+          paymentNotice.value = {
+            type: 'error',
+            orderId: data.kode_pemesanan,
+            title: 'Pembayaran Gagal',
+            message: 'Pembayaran Midtrans Sandbox gagal diproses. Kamu bisa mencoba lagi kapan saja.',
+          }
+        },
+        onClose: () => {
+          safeHideMidtransSnap()
+          showPaymentModal.value = false
+        },
       },
     })
   } catch (err) {
@@ -521,10 +498,14 @@ async function resumeBookingPayment(booking) {
 }
 
 function closePaymentModal() {
+  safeHideMidtransSnap()
   showPaymentModal.value = false
 }
 
-onMounted(loadBookings)
+onMounted(() => {
+  loadBookings()
+  ensureMidtransSnap(API_ORIGIN).catch(() => {})
+})
 </script>
 
 <template>

@@ -8,6 +8,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ensureMidtransSnap, mountMidtransEmbed, safeHideMidtransSnap } from '../utils/midtransSnap'
 
 const router = useRouter()
 const API_ORIGIN = (import.meta.env.VITE_API_URL || 'http://localhost:3000').replace(/\/+$/, '')
@@ -28,42 +29,15 @@ const isSyncingPayment = ref(false)
 const showPaymentModal = ref(false)
 const activePaymentInfo = ref(null)
 let pendingBookingRef = null
-let snapScriptPromise = null
 
-// Memuat script Midtrans Snap Sandbox (snap.js) ke browser secara dinamis saat dibutuhkan
+// Memuat script Midtrans Snap Sandbox (snap.js) melalui helper terpusat (anti duplikasi & blank modal)
 async function loadSnapScript() {
-  if (window.snap) return
-  if (snapScriptPromise) return snapScriptPromise
-
-  let clientKey = import.meta.env.VITE_MIDTRANS_CLIENT_KEY
-  if (!clientKey) {
-    try {
-      const cfgRes = await fetch(`${API_ORIGIN}/api/premium/config`)
-      const cfgData = await cfgRes.json()
-      clientKey = cfgData.clientKey || ''
-    } catch {
-      clientKey = ''
-    }
-  }
-
-  if (!clientKey) {
-    throw new Error('Client Key Midtrans Sandbox belum dikonfigurasi.')
-  }
-
-  snapScriptPromise = new Promise((resolve, reject) => {
-    const script = document.createElement('script')
-    script.src = 'https://app.sandbox.midtrans.com/snap/snap.js'
-    script.setAttribute('data-client-key', clientKey)
-    script.onload = () => resolve()
-    script.onerror = () => {
-      snapScriptPromise = null
-      reject(new Error('Gagal memuat Midtrans Snap.'))
-    }
-    document.head.appendChild(script)
-  })
-
-  return snapScriptPromise
+  return ensureMidtransSnap(API_ORIGIN)
 }
+
+onMounted(() => {
+  ensureMidtransSnap(API_ORIGIN).catch(() => {})
+})
 
 try {
   const savedUser = localStorage.getItem('tripmate-current-user')
@@ -302,68 +276,67 @@ async function openBookingSnapPopup() {
   showPaymentModal.value = true
   await nextTick()
 
-  const container = document.getElementById('booking-snap-container')
-  if (container) {
-    container.innerHTML = ''
-  }
+  await mountMidtransEmbed({
+    containerId: 'booking-snap-container',
+    snapToken,
+    callbacks: {
+      onSuccess: async () => {
+        let verifiedStatus = 'Pending'
+        try {
+          const syncData = await syncBookingPayment(kodePemesanan, token)
+          if (syncData?.status) verifiedStatus = syncData.status
+        } catch (syncErr) {
+          console.error('Gagal memverifikasi pembayaran booking:', syncErr)
+        }
 
-  const embedFn = typeof window.snap.embed === 'function' ? window.snap.embed : window.snap.pay
-  const snapOptions = {
-    embedId: 'booking-snap-container',
-    onSuccess: async () => {
-      let verifiedStatus = 'Pending'
-      try {
-        const syncData = await syncBookingPayment(kodePemesanan, token)
-        if (syncData?.status) verifiedStatus = syncData.status
-      } catch (syncErr) {
-        console.error('Gagal memverifikasi pembayaran booking:', syncErr)
-      }
-
-      showPaymentModal.value = false
-      paymentNotice.value = {
-        type: 'success',
-        orderId: kodePemesanan,
-        title: 'Pembayaran Tiket Berhasil!',
-        message: 'Pembayaran Sandbox telah diverifikasi. Mengalihkan ke halaman konfirmasi...',
-      }
-      setTimeout(() => finalizeBooking(verifiedStatus), 1100)
-    },
-    onPending: () => {
-      paymentNotice.value = {
-        type: 'pending',
-        orderId: kodePemesanan,
-        title: 'Menunggu Pembayaran Tiket (Sandbox)',
-        message:
-          'Selesaikan pembayaran QRIS / Virtual Account pada Midtrans Sandbox Simulator, lalu klik "Cek Status Pembayaran".',
-      }
-    },
-    onError: () => {
-      showPaymentModal.value = false
-      paymentNotice.value = {
-        type: 'error',
-        orderId: kodePemesanan,
-        title: 'Pembayaran Tiket Gagal',
-        message: 'Pembayaran Midtrans Sandbox gagal diproses. Silakan coba lagi.',
-      }
-    },
-    onClose: () => {
-      showPaymentModal.value = false
-      if (!paymentNotice.value || paymentNotice.value.type !== 'success') {
+        safeHideMidtransSnap()
+        showPaymentModal.value = false
+        paymentNotice.value = {
+          type: 'success',
+          orderId: kodePemesanan,
+          title: 'Pembayaran Tiket Berhasil!',
+          message: 'Pembayaran Sandbox telah diverifikasi. Mengalihkan ke halaman konfirmasi...',
+        }
+        setTimeout(() => finalizeBooking(verifiedStatus), 1100)
+      },
+      onPending: () => {
         paymentNotice.value = {
           type: 'pending',
           orderId: kodePemesanan,
-          title: 'Jendela Pembayaran Ditutup',
+          title: 'Menunggu Pembayaran Tiket (Sandbox)',
           message:
-            'Pemesanan kamu tercatat sebagai Pending. Buka kembali pembayaran QR/VA atau cek status jika sudah membayar di Midtrans Sandbox.',
+            'Selesaikan pembayaran QRIS / Virtual Account pada Midtrans Sandbox Simulator, lalu klik "Cek Status Pembayaran".',
         }
-      }
+      },
+      onError: () => {
+        safeHideMidtransSnap()
+        showPaymentModal.value = false
+        paymentNotice.value = {
+          type: 'error',
+          orderId: kodePemesanan,
+          title: 'Pembayaran Tiket Gagal',
+          message: 'Pembayaran Midtrans Sandbox gagal diproses. Silakan coba lagi.',
+        }
+      },
+      onClose: () => {
+        safeHideMidtransSnap()
+        showPaymentModal.value = false
+        if (!paymentNotice.value || paymentNotice.value.type !== 'success') {
+          paymentNotice.value = {
+            type: 'pending',
+            orderId: kodePemesanan,
+            title: 'Jendela Pembayaran Ditutup',
+            message:
+              'Pemesanan kamu tercatat sebagai Pending. Buka kembali pembayaran QR/VA atau cek status jika sudah membayar di Midtrans Sandbox.',
+          }
+        }
+      },
     },
-  }
-
-  embedFn(snapToken, snapOptions)
+  })
 }
 
 function closePaymentModal() {
+  safeHideMidtransSnap()
   showPaymentModal.value = false
   if (pendingBookingRef && (!paymentNotice.value || paymentNotice.value.type !== 'success')) {
     paymentNotice.value = {
