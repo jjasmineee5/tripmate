@@ -117,6 +117,12 @@ const endDate = ref('')
 const preferences = ref('Wisata, kuliner, dan tempat populer')
 const budget = ref('medium')
 
+const today = (() => {
+  const date = new Date()
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset())
+  return date.toISOString().split('T')[0]
+})()
+
 const selectedFlight = ref(null)
 const itineraryDays = ref([])
 const selectedDay = ref(0)
@@ -457,6 +463,11 @@ async function generateItinerary() {
 
   if (!startDate.value || !endDate.value) {
     errorMessage.value = 'Pilih tanggal mulai dan tanggal selesai perjalanan.'
+    return
+  }
+
+  if (startDate.value < today) {
+    errorMessage.value = 'Tanggal mulai perjalanan tidak boleh di masa lalu.'
     return
   }
 
@@ -1288,6 +1299,7 @@ watch(
                   id="startDate"
                   v-model="startDate"
                   type="date"
+                  :min="today"
                   required
                   class="w-full rounded-xl border border-slate-300 px-3 py-3 outline-none focus:border-[#347bd0] focus:ring-2 focus:ring-blue-100"
                 />
@@ -1301,7 +1313,7 @@ watch(
                   id="endDate"
                   v-model="endDate"
                   type="date"
-                  :min="startDate || undefined"
+                  :min="startDate || today"
                   required
                   class="w-full rounded-xl border border-slate-300 px-3 py-3 outline-none focus:border-[#347bd0] focus:ring-2 focus:ring-blue-100"
                 />
