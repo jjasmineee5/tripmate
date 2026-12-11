@@ -260,9 +260,13 @@ async function saveProfile() {
     }
 
     // Simpan data terbaru untuk navbar dan halaman lainnya
-    currentUser.value = result.user
+    const updatedUser = {
+      ...result.user,
+      subscription: result.user.subscription ?? currentUser.value?.subscription ?? null,
+    }
+    currentUser.value = updatedUser
 
-    localStorage.setItem('tripmate-current-user', JSON.stringify(result.user))
+    localStorage.setItem('tripmate-current-user', JSON.stringify(updatedUser))
 
     name.value = result.user.name
     email.value = result.user.email
@@ -371,6 +375,13 @@ onMounted(async () => {
             >
               {{ currentUser?.isPremium ? 'Premium' : 'Free' }}
             </span>
+
+            <p
+              v-if="currentUser?.isPremium && currentUser?.subscription?.tanggal_berakhir"
+              class="mt-2 text-xs text-slate-500"
+            >
+              Aktif sampai {{ formatDate(currentUser.subscription.tanggal_berakhir) }}
+            </p>
           </div>
 
           <!-- Pesan -->
