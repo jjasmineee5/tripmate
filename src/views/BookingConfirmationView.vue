@@ -150,6 +150,8 @@ function createItinerary() {
       path: '/itinerary',
       query: {
         tripId: String(booking.value.tripId),
+        fromBooking: 'true',
+        ...(booking.value.id ? { bookingId: String(booking.value.id) } : {}),
       },
     })
     return

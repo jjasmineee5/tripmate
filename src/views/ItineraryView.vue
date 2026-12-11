@@ -62,15 +62,61 @@ async function loadTripFromDatabase() {
     startDate.value = trip.tanggal_mulai ? String(trip.tanggal_mulai).slice(0, 10) : ''
     endDate.value = trip.tanggal_selesai ? String(trip.tanggal_selesai).slice(0, 10) : ''
 
-    // Mengambil detail itinerary dari database
-    const itineraryResponse = await fetch(`${API_ORIGIN}/api/itinerary-db/${tripId}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    // Mengambil detail itinerary & riwayat pemesanan terkait trip ini secara paralel
+    const [itineraryResponse, historyResponse] = await Promise.all([
+      fetch(`${API_ORIGIN}/api/itinerary-db/${tripId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+      fetch(`${API_ORIGIN}/api/history`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => null),
+    ])
 
     const itineraryResult = await itineraryResponse.json()
 
     if (!itineraryResponse.ok || itineraryResult.success === false) {
       throw new Error(itineraryResult.message || 'Gagal memuat detail itinerary.')
+    }
+
+    // Sinkronkan tiket penerbangan yang terhubung ke trip ini (jika ada)
+    if (historyResponse && historyResponse.ok) {
+      const historyResult = await historyResponse.json().catch(() => ({}))
+      const bookingsList = Array.isArray(historyResult.data) ? historyResult.data : []
+      const linkedBooking = bookingsList.find((b) => Number(b.id_perjalanan) === Number(tripId))
+      if (linkedBooking) {
+        const syncedFlight = {
+          airline: linkedBooking.maskapai || 'Maskapai',
+          code: linkedBooking.kode_penerbangan || '-',
+          origin: linkedBooking.bandara_keberangkatan || '',
+          destination: linkedBooking.bandara_kedatangan || '',
+          departureDate: String(linkedBooking.waktu_keberangkatan || '').slice(0, 10),
+          departure: String(linkedBooking.waktu_keberangkatan || '').slice(11, 16),
+          arrival: String(linkedBooking.waktu_kedatangan || '').slice(11, 16),
+          returnFlight: linkedBooking.id_penerbangan_pulang
+            ? {
+                airline: linkedBooking.maskapai_pulang || linkedBooking.maskapai || 'Maskapai',
+                code: linkedBooking.kode_penerbangan_pulang || '-',
+                origin: linkedBooking.bandara_keberangkatan_pulang || '',
+                destination: linkedBooking.bandara_kedatangan_pulang || '',
+                departureDate: String(linkedBooking.waktu_keberangkatan_pulang || '').slice(0, 10),
+                departure: String(linkedBooking.waktu_keberangkatan_pulang || '').slice(11, 16),
+                arrival: String(linkedBooking.waktu_kedatangan_pulang || '').slice(11, 16),
+              }
+            : null,
+          sourceBookingId: linkedBooking.kode_pemesanan || '',
+          selectedAt: new Date().toISOString(),
+        }
+        selectedFlight.value = syncedFlight
+        try {
+          localStorage.setItem(flightStorageKey, JSON.stringify(syncedFlight))
+        } catch {
+          // Abaikan error localStorage
+        }
+      } else if (route.query.fromBooking === 'true') {
+        loadFlight()
+      }
+    } else if (route.query.fromBooking === 'true') {
+      loadFlight()
     }
 
     // Memasukkan itinerary ke tampilan
@@ -1053,20 +1099,32 @@ async function goToPackingList() {
   const saved = await saveItinerary()
 
   if (saved) {
+    // Pastikan tiket aktif (jika ada) tersimpan agar terbawa ke halaman Daftar Perlengkapan
+    if (selectedFlight.value) {
+      try {
+        localStorage.setItem(flightStorageKey, JSON.stringify(selectedFlight.value))
+      } catch {
+        // Abaikan error localStorage
+      }
+    }
+
     const activeTripId = route.query.tripId || dbTripId.value
+    const activeBookingId = getActiveBookingId()
     if (activeTripId) {
       router.push({
         path: '/packing-list',
         query: {
           tripId: String(activeTripId),
+          ...(selectedFlight.value ? { fromBooking: 'true' } : {}),
+          ...(activeBookingId ? { bookingId: activeBookingId } : {}),
         },
       })
     } else {
-      const activeBookingId = getActiveBookingId()
       router.push({
         path: '/packing-list',
         query: {
           fromItinerary: 'true',
+          ...(selectedFlight.value ? { fromBooking: 'true' } : {}),
           ...(activeBookingId ? { bookingId: activeBookingId } : {}),
           destination: destination.value.trim(),
           ...(startDate.value && endDate.value

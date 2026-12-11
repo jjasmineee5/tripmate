@@ -309,6 +309,10 @@ async function loadTripContextAndPackingList(requestedTripId, version) {
       }
     }
 
+    if (!tripFlight && (route.query.fromBooking === 'true' || route.query.bookingId)) {
+      tripFlight = extractFlightContext(readStorage('tripmate-selected-flight'))
+    }
+
     linkedContext.value = {
       hasFlight: Boolean(tripFlight),
       hasItinerary: Boolean(tripItinerary),
